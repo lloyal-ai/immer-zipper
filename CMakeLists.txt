@@ -149,17 +149,25 @@ endif()
 
 if(ZIPPER_BUILD_TESTS)
     enable_testing()
-    
-    add_executable(test_core_invariants tests/test_core_invariants.cpp)
-    target_link_libraries(test_core_invariants 
-        PRIVATE 
-        immer-zipper-core
-        Catch2::Catch2WithMain
-    )
-    
     include(CTest)
-    include(Catch)
-    catch_discover_tests(test_core_invariants)
+    
+    # Comprehensive test suite with all invariants and patterns
+    add_executable(test_complete tests/test_complete.cpp)
+    target_compile_definitions(test_complete PRIVATE
+        ZIPPER_WITH_SERIALIZATION=1
+        ZIPPER_WITH_SNAPSHOTS=1
+        ZIPPER_WITH_TRANSIENTS=1
+        ZIPPER_WITH_CONCURRENCY=1
+        ZIPPER_WITH_BRANCHING=1
+        ZIPPER_MEMORY_THREADSAFE=1
+    )
+    target_link_libraries(test_complete PRIVATE immer-zipper-all)
+    if(TARGET cereal::cereal)
+        target_link_libraries(test_complete PRIVATE cereal::cereal)
+        target_compile_definitions(test_complete PRIVATE ZIPPER_WITH_CEREAL=1)
+    endif()
+    
+    add_test(NAME test_complete COMMAND test_complete)
 endif()
 
 # ============================================================================
@@ -194,7 +202,9 @@ install(TARGETS
 if(TARGET immer-zipper-concurrency)
     install(TARGETS immer-zipper-concurrency EXPORT immer-zipper-targets)
 endif()
-if(TARGET immer-zipper-serialization)
+# Note: Don't install serialization target if it depends on cereal
+# as cereal is not exported. Users should handle cereal dependency themselves.
+if(TARGET immer-zipper-serialization AND NOT TARGET cereal::cereal)
     install(TARGETS immer-zipper-serialization EXPORT immer-zipper-targets)
 endif()
 if(TARGET immer-zipper-snapshots)

@@ -113,7 +113,10 @@ private:
                         zipper_ = zipper_.left();
                         break;
                     case NavigateOp::ToRoot:
-                        zipper_ = zipper_.to_root();
+                        // Navigate to root by going up until we can't
+                        while (zipper_.depth() > 0) {
+                            zipper_ = zipper_.up();
+                        }
                         break;
                 }
                 
@@ -129,8 +132,11 @@ private:
                     // Insert at specific position
                     auto vec = transient_->transient_children.persistent();
                     auto new_vec = vec.take(*specific_op.index)
-                                      .push_back(specific_op.child)
-                                      + vec.drop(*specific_op.index);
+                                      .push_back(specific_op.child);
+                    // Add remaining elements after index
+                    for (size_t i = *specific_op.index; i < vec.size(); ++i) {
+                        new_vec = new_vec.push_back(vec[i]);
+                    }
                     transient_->transient_children = new_vec.transient();
                 } else {
                     // Append
@@ -141,7 +147,11 @@ private:
             } else if constexpr (std::is_same_v<T, RemoveChildOp>) {
                 auto vec = transient_->transient_children.persistent();
                 if (specific_op.index < vec.size()) {
-                    auto new_vec = vec.take(specific_op.index) + vec.drop(specific_op.index + 1);
+                    auto new_vec = vec.take(specific_op.index);
+                    // Add remaining elements after removed index
+                    for (size_t i = specific_op.index + 1; i < vec.size(); ++i) {
+                        new_vec = new_vec.push_back(vec[i]);
+                    }
                     transient_->transient_children = new_vec.transient();
                     transient_->modified = true;
                 }
@@ -167,8 +177,8 @@ private:
         node_type new_focus = transient_->transient_focus.with_children(persistent_children);
         handle new_handle = NodeModel<node_type>::make(new_focus);
         
-        // Update zipper with new focus
-        zipper_ = zipper_.replace_focus(new_handle);
+        // Update zipper with new focus using with_focus
+        zipper_ = zipper_.with_focus(new_focus);
         
         // Clear transient state
         transient_ = std::nullopt;

@@ -1,0 +1,94 @@
+# Build directories
+build/
+cmake-build-*/
+out/
+.build/
+
+# Compiled binaries
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+test_*
+!test_*.cpp
+minimal_example
+complex_tree_test
+deep_recursion_test
+
+# CMake files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+CTestTestfile.cmake
+Testing/
+*.cmake
+!cmake/*.cmake
+!CMakeLists.txt
+
+# IDE and editor files
+.vscode/
+!.vscode/c_cpp_properties.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-*
+.clangd/
+.cache/
+compile_commands.json
+
+# Dependencies (if fetched locally)
+deps/
+_deps/
+!deps/immer/
+
+# Documentation build
+docs/build/
+docs/_build/
+html/
+latex/
+
+# Debug files
+*.dSYM/
+*.pdb
+*.ilk
+
+# Coverage files
+*.gcov
+*.gcda
+*.gcno
+coverage/
+*.info
+
+# Package files
+*.tar.gz
+*.zip
+*.7z
+
+# Python cache (for any Python scripts)
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Logs
+*.log
+*.txt
+!CMakeLists.txt
+!*.md
+
+# Temporary files
+*.tmp
+*.temp
+.tmp/
+
+# OS generated files
+Thumbs.db
+.Spotlight-V100
+.Trashes

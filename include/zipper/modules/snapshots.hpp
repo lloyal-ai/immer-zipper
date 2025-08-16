@@ -132,9 +132,9 @@ private:
                     new_by_id = new_by_id.set(*id, n);
                     
                     // Check if this ID existed before with different content
-                    if (auto old_it = old_by_id.find(*id); old_it != old_by_id.end()) {
-                        if (old_it->second.get() != n.get()) {  // Different pointer
-                            modified = modified.set(old_it->second, n);
+                    if (auto old_ptr = old_by_id.find(*id)) {
+                        if (old_ptr->get() != n.get()) {  // Different pointer
+                            modified = modified.set(*old_ptr, n);
                         }
                     }
                 }
@@ -241,8 +241,8 @@ public:
         
         // Compute delta from parent if specified
         if (parent_id) {
-            if (auto parent_it = snapshots_.find(*parent_id); parent_it != snapshots_.end()) {
-                snap->parent = parent_it->second;
+            if (auto parent_ptr = snapshots_.find(*parent_id)) {
+                snap->parent = *parent_ptr;
                 
                 // Compute deltas
                 compute_delta(
@@ -293,13 +293,13 @@ public:
     
     // Restore zipper to snapshot state
     std::optional<Zipper> restore(const std::string& snapshot_id) {
-        auto it = snapshots_.find(snapshot_id);
-        if (it == snapshots_.end()) {
+        auto ptr = snapshots_.find(snapshot_id);
+        if (!ptr) {
             return std::nullopt;
         }
         
         // Apply delta chain to get full state
-        handle root = apply_delta_chain(it->second);
+        handle root = apply_delta_chain(*ptr);
         
         // Create new zipper at root
         return Zipper{root};
@@ -307,8 +307,8 @@ public:
     
     // Get snapshot metadata
     std::optional<SnapshotMeta> get_meta(const std::string& id) const {
-        if (auto it = snapshots_.find(id); it != snapshots_.end()) {
-            return it->second->meta;
+        if (auto ptr = snapshots_.find(id)) {
+            return ptr->second->meta;
         }
         return std::nullopt;
     }
@@ -337,10 +337,10 @@ public:
         const std::string& from_id, 
         const std::string& to_id
     ) const {
-        auto from_it = snapshots_.find(from_id);
-        auto to_it = snapshots_.find(to_id);
+        auto from_ptr = snapshots_.find(from_id);
+        auto to_ptr = snapshots_.find(to_id);
         
-        if (from_it == snapshots_.end() || to_it == snapshots_.end()) {
+        if (!from_ptr || !to_ptr) {
             return std::nullopt;
         }
         
@@ -348,21 +348,21 @@ public:
         immer::map<handle, handle> modified;
         
         compute_delta(
-            from_it->second->all_nodes,
-            to_it->second->all_nodes,
+            (*from_ptr)->all_nodes,
+            (*to_ptr)->all_nodes,
             added, removed, modified
         );
         
         size_t shared = 0;
-        for (const auto& n : from_it->second->all_nodes) {
-            if (to_it->second->all_nodes.count(n)) {
+        for (const auto& n : (*from_ptr)->all_nodes) {
+            if ((*to_ptr)->all_nodes.count(n)) {
                 shared++;
             }
         }
         
         size_t total = std::max(
-            from_it->second->all_nodes.size(),
-            to_it->second->all_nodes.size()
+            (*from_ptr)->all_nodes.size(),
+            (*to_ptr)->all_nodes.size()
         );
         
         return SnapshotDiff{

@@ -98,7 +98,8 @@ public:
         const size_t hash = traits::get_structural_hash(node);
         
         // CRITICAL: Check for hash collision and verify structural equality
-        if (auto it = hash_to_ids_.find(hash); it != hash_to_ids_.end()) {
+        auto it = hash_to_ids_.find(hash);
+        if (it != hash_to_ids_.end()) {
             for (NodeId candidate_id : it->second) {
                 const auto& candidate = id_to_node_.at(candidate_id);
                 const auto& cand_node = zipper::HandleAccess<node_type>::deref(candidate);
@@ -240,13 +241,264 @@ public:
         // Rebuild nodes with structural sharing
         std::unordered_map<NodeId, handle> rebuilt;
         
-        // This would need to be implemented with node-specific reconstruction
-        // For now, this is a template showing the structure
+        // Two-pass reconstruction for proper child references
+        
+        // First pass: Create all nodes without children
+        for (const auto& sn : nodes) {
+            // Deserialize node data using traits
+            node_type node;
+            if constexpr (requires { traits::deserialize_node(node, sn); }) {
+                // Use custom deserialization if available
+                traits::deserialize_node(node, sn);
+            } else {
+                // Default: reconstruct minimal node
+                // User must specialize NodeTraits::deserialize_node for their node type
+                if constexpr (traits::has_id && !sn.original_node_uid.empty()) {
+                    // Try to set ID if node supports it
+                    node = traits::make_node_with_id(sn.original_node_uid);
+                } else {
+                    // Create default node
+                    node = node_type{};
+                }
+            }
+            
+            // Create empty children vector for now
+            auto empty_children = typename NodeModel<node_type>::children_type{};
+            node = node.with_children(empty_children);
+            
+            rebuilt[sn.storage_id] = NodeModel<node_type>::make(node);
+        }
+        
+        // Second pass: Connect children and rebuild with structural sharing
+        for (const auto& sn : nodes) {
+            auto node_handle = rebuilt[sn.storage_id];
+            auto node = HandleAccess<node_type>::deref(node_handle);
+            
+            // Build children vector
+            auto children = typename NodeModel<node_type>::children_type{};
+            for (NodeId child_id : sn.child_ids) {
+                auto it = rebuilt.find(child_id);
+                if (it != rebuilt.end()) {
+                    children = children.push_back(it->second);
+                }
+            }
+            
+            if (!children.empty()) {
+                // Update node with children
+                node = node.with_children(children);
+                rebuilt[sn.storage_id] = NodeModel<node_type>::make(node);
+            }
+        }
+        
+        // Load zipper state
+        NodeId focus_id;
+        std::vector<SerializedCrumb> crumbs;
+        std::string session_id;
+        
+        archive(focus_id);
+        archive(crumbs);
+        // Note: State deserialization would need traits support
+        // archive(state);  // Skipped for now - needs traits::deserialize_state
+        archive(session_id);
+        
+        // Reconstruct breadcrumbs
+        auto breadcrumbs = immer::vector<typename Zipper::breadcrumb>{};
+        for (const auto& sc : crumbs) {
+            auto it = rebuilt.find(sc.parent_id);
+            if (it != rebuilt.end()) {
+                breadcrumbs = breadcrumbs.push_back(
+                    typename Zipper::breadcrumb{it->second, sc.child_index}
+                );
+            }
+        }
+        
+        // Reconstruct zipper with default state (state deserialization needs traits)
+        result.zipper_ = Zipper{
+            rebuilt.at(focus_id),
+            breadcrumbs,
+            typename Zipper::state_type{}  // Default state for now
+        };
+        result.session_id_ = session_id;
+        
+        // Rebuild internal node maps for future saves
+        result.next_id_ = nodes.size() + 1;
+        for (const auto& [id, handle] : rebuilt) {
+            const auto& node = HandleAccess<node_type>::deref(handle);
+            size_t hash = traits::get_structural_hash(node);
+            result.hash_to_ids_[hash].push_back(id);
+            result.id_to_node_[id] = handle;
+        }
         
         return result;
 #else
         throw std::runtime_error("Serialization requires ZIPPER_WITH_CEREAL");
 #endif
+    }
+};
+
+// ============================================================================
+// Serialization Traits Extension
+// ============================================================================
+
+// Users should specialize these traits for custom serialization
+
+template<typename Node>
+struct SerializationTraits {
+    using node_type = Node;
+    
+    // Serialize node-specific data beyond structure
+    template<typename Archive>
+    static void save_node_data(Archive& ar, const Node& node) {
+        // Default: no-op
+        // Users should specialize for their node types
+    }
+    
+    // Deserialize node-specific data
+    template<typename Archive>
+    static void load_node_data(Archive& ar, Node& node) {
+        // Default: no-op
+        // Users should specialize for their node types
+    }
+    
+    // Create node with specific ID (for nodes that have IDs)
+    static Node make_node_with_id(const std::string& id) {
+        // Default: create default node
+        return Node{};
+    }
+    
+    // Serialize state
+    template<typename Archive, typename State>
+    static void save_state(Archive& ar, const State& state) {
+        // Default: try direct serialization if possible
+        if constexpr (requires { ar(state); }) {
+            ar(state);
+        }
+        // Otherwise no-op - user must specialize
+    }
+    
+    // Deserialize state
+    template<typename Archive, typename State>
+    static void load_state(Archive& ar, State& state) {
+        // Default: try direct deserialization if possible
+        if constexpr (requires { ar(state); }) {
+            ar(state);
+        }
+        // Otherwise default-construct - user must specialize
+    }
+};
+
+// ============================================================================
+// RemuxCPP Adapter Example
+// ============================================================================
+
+// Example specialization for RemuxCPP integration
+template<typename T>
+struct RemuxNodeExample {
+    std::string id;
+    std::string type;
+    immer::vector<immer::box<RemuxNodeExample>> children_;
+    immer::map<std::string, std::string> metadata;
+    std::optional<std::string> content;
+    
+    auto children() const { return children_; }
+    auto with_children(auto ch) const {
+        return RemuxNodeExample{id, type, ch, metadata, content};
+    }
+};
+
+// Specialization of NodeTraits for RemuxNode
+template<typename T>
+struct NodeTraits<RemuxNodeExample<T>> {
+    using model = NodeModel<RemuxNodeExample<T>>;
+    
+    static constexpr bool has_id = true;
+    static constexpr bool has_type = true;
+    static constexpr bool supports_pointer_identity = true;
+    
+    static std::optional<std::string> get_id(const RemuxNodeExample<T>& n) {
+        return n.id;
+    }
+    
+    static std::optional<std::string> get_type(const RemuxNodeExample<T>& n) {
+        return n.type;
+    }
+    
+    static size_t get_structural_hash(const RemuxNodeExample<T>& n) {
+        size_t hash = 0;
+        // Hash combine implementation
+        auto hash_combine = [&hash](const auto& val) {
+            hash ^= std::hash<std::decay_t<decltype(val)>>{}(val) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+        };
+        
+        hash_combine(n.id);
+        hash_combine(n.type);
+        hash_combine(n.content.value_or(""));
+        
+        for (const auto& [k, v] : n.metadata) {
+            hash_combine(k);
+            hash_combine(v);
+        }
+        
+        for (const auto& child : n.children_) {
+            hash_combine(get_structural_hash(child.get()));
+        }
+        
+        return hash;
+    }
+    
+    static bool structurally_equal(const RemuxNodeExample<T>& a, const RemuxNodeExample<T>& b) {
+        if (a.id != b.id || a.type != b.type || a.content != b.content) return false;
+        if (a.children_.size() != b.children_.size()) return false;
+        if (a.metadata.size() != b.metadata.size()) return false;
+        
+        for (size_t i = 0; i < a.children_.size(); ++i) {
+            if (!structurally_equal(a.children_[i].get(), b.children_[i].get())) {
+                return false;
+            }
+        }
+        
+        for (const auto& [k, v] : a.metadata) {
+            if (auto it = b.metadata.find(k); it == b.metadata.end() || it->second != v) {
+                return false;
+            }
+        }
+        
+        return true;
+    }
+    
+    static RemuxNodeExample<T> make_node_with_id(const std::string& id) {
+        return RemuxNodeExample<T>{id, "", {}, {}, std::nullopt};
+    }
+};
+
+// Serialization traits for RemuxNode
+template<typename T>
+struct SerializationTraits<RemuxNodeExample<T>> {
+    template<typename Archive>
+    static void save_node_data(Archive& ar, const RemuxNodeExample<T>& node) {
+        ar(node.id, node.type, node.content);
+        
+        // Serialize metadata as vector of pairs
+        std::vector<std::pair<std::string, std::string>> meta_vec;
+        for (const auto& [k, v] : node.metadata) {
+            meta_vec.push_back({k, v});
+        }
+        ar(meta_vec);
+    }
+    
+    template<typename Archive>
+    static void load_node_data(Archive& ar, RemuxNodeExample<T>& node) {
+        ar(node.id, node.type, node.content);
+        
+        // Deserialize metadata
+        std::vector<std::pair<std::string, std::string>> meta_vec;
+        ar(meta_vec);
+        
+        auto metadata = immer::map<std::string, std::string>{};
+        for (const auto& [k, v] : meta_vec) {
+            metadata = metadata.set(k, v);
+        }
+        node.metadata = metadata;
     }
 };
 

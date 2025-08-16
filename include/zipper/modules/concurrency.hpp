@@ -80,7 +80,7 @@ private:
         std::atomic<uint64_t> writes{0};
         std::atomic<uint64_t> conflicts{0};
         std::atomic<uint64_t> retries{0};
-    } metrics_;
+    } mutable metrics_;
     
     // Retry configuration
     struct RetryConfig {
@@ -331,7 +331,7 @@ public:
         std::unique_lock lock(state_mutex_);
         
         // Check if current matches expected (using root comparison)
-        if (current_state_.zipper.root().get() != expected.root().get()) {
+        if (&current_state_.zipper.root().get() != &expected.root().get()) {
             return {false, current_state_.version, false};
         }
         

@@ -7,6 +7,7 @@
 #include "../core/zipper.hpp"
 #include "../core/history.hpp"
 #include <immer/map.hpp>
+#include <immer/set.hpp>
 #include <immer/vector.hpp>
 #include <chrono>
 #include <optional>
@@ -89,26 +90,25 @@ private:
         const std::string& branch1_id,
         const std::string& branch2_id
     ) const {
-        auto ancestors1_it = branch_ancestors_.find(branch1_id);
-        auto ancestors2_it = branch_ancestors_.find(branch2_id);
+        auto ancestors1_ptr = branch_ancestors_.find(branch1_id);
+        auto ancestors2_ptr = branch_ancestors_.find(branch2_id);
         
-        if (ancestors1_it == branch_ancestors_.end() || 
-            ancestors2_it == branch_ancestors_.end()) {
+        if (!ancestors1_ptr || !ancestors2_ptr) {
             return std::nullopt;
         }
         
         // Find intersection of ancestor sets
-        for (const auto& ancestor : ancestors1_it->second) {
-            if (ancestors2_it->second.count(ancestor)) {
+        for (const auto& ancestor : *ancestors1_ptr) {
+            if (ancestors2_ptr->count(ancestor)) {
                 return ancestor;
             }
         }
         
         // Check if one is ancestor of the other
-        if (ancestors1_it->second.count(branch2_id)) {
+        if (ancestors1_ptr->count(branch2_id)) {
             return branch2_id;
         }
-        if (ancestors2_it->second.count(branch1_id)) {
+        if (ancestors2_ptr->count(branch1_id)) {
             return branch1_id;
         }
         
@@ -117,18 +117,18 @@ private:
     
     // Get latest commit in a branch
     std::optional<Commit> get_latest_commit(const std::string& branch_id) const {
-        auto commits_it = branch_commits_.find(branch_id);
-        if (commits_it == branch_commits_.end() || commits_it->second.empty()) {
+        auto commits_ptr = branch_commits_.find(branch_id);
+        if (!commits_ptr || commits_ptr->empty()) {
             return std::nullopt;
         }
         
-        const auto& commit_id = commits_it->second.back();
-        auto commit_it = commits_.find(commit_id);
-        if (commit_it == commits_.end()) {
+        const auto& commit_id = commits_ptr->back();
+        auto commit_ptr = commits_.find(commit_id);
+        if (!commit_ptr) {
             return std::nullopt;
         }
         
-        return commit_it->second;
+        return *commit_ptr;
     }
     
     // Three-way merge algorithm
@@ -145,15 +145,15 @@ private:
         // 2. If only one changed from base, take that change
         // 3. Otherwise, prefer ours (could be configurable)
         
-        if (ours.root().get() == theirs.root().get()) {
+        if (&ours.root().get() == &theirs.root().get()) {
             return ours;  // No conflict
         }
         
-        if (ours.root().get() == base.root().get()) {
+        if (&ours.root().get() == &base.root().get()) {
             return theirs;  // Only theirs changed
         }
         
-        if (theirs.root().get() == base.root().get()) {
+        if (&theirs.root().get() == &base.root().get()) {
             return ours;  // Only ours changed
         }
         
@@ -198,11 +198,11 @@ public:
     
     // Get current state
     Zipper current() const {
-        auto commit_it = commits_.find(current_commit_id_);
-        if (commit_it == commits_.end()) {
+        auto commit_ptr = commits_.find(current_commit_id_);
+        if (!commit_ptr) {
             throw std::runtime_error("Invalid current commit");
         }
-        return commit_it->second.state;
+        return commit_ptr->state;
     }
     
     // Create a new branch from current position
@@ -241,8 +241,8 @@ public:
         // Set up ancestry
         auto parent_ancestors = branch_ancestors_.find(current_branch_id_);
         immer::set<std::string> new_ancestors;
-        if (parent_ancestors != branch_ancestors_.end()) {
-            new_ancestors = parent_ancestors->second;
+        if (parent_ancestors) {
+            new_ancestors = *parent_ancestors;
         }
         new_ancestors = new_ancestors.insert(current_branch_id_);
         branch_ancestors_ = branch_ancestors_.set(new_branch_id, new_ancestors);
@@ -252,7 +252,7 @@ public:
     
     // Switch to a different branch
     bool checkout(const std::string& branch_id) {
-        if (branches_.find(branch_id) == branches_.end()) {
+        if (!branches_.find(branch_id)) {
             return false;
         }
         
@@ -310,7 +310,7 @@ public:
         const std::string& merge_message = ""
     ) {
         // Check branch exists
-        if (branches_.find(from_branch_id) == branches_.end()) {
+        if (!branches_.find(from_branch_id)) {
             return {MergeResult::BranchNotFound, std::nullopt, std::nullopt};
         }
         
@@ -402,15 +402,15 @@ public:
     
     // Cherry-pick a commit from another branch
     std::optional<std::string> cherry_pick(const std::string& commit_id) {
-        auto commit_it = commits_.find(commit_id);
-        if (commit_it == commits_.end()) {
+        auto commit_ptr = commits_.find(commit_id);
+        if (!commit_ptr) {
             return std::nullopt;
         }
         
         // Apply the commit's state to current branch
         std::string new_commit_id = commit(
-            commit_it->second.state,
-            "Cherry-pick: " + commit_it->second.message
+            commit_ptr->state,
+            "Cherry-pick: " + commit_ptr->message
         );
         
         return new_commit_id;
@@ -418,7 +418,7 @@ public:
     
     // Rebase current branch onto another branch
     bool rebase(const std::string& onto_branch_id) {
-        if (branches_.find(onto_branch_id) == branches_.end()) {
+        if (!branches_.find(onto_branch_id)) {
             return false;
         }
         
@@ -466,15 +466,15 @@ public:
     std::vector<Commit> get_history(const std::string& branch_id) const {
         std::vector<Commit> history;
         
-        auto commits_it = branch_commits_.find(branch_id);
-        if (commits_it == branch_commits_.end()) {
+        auto commits_ptr = branch_commits_.find(branch_id);
+        if (!commits_ptr) {
             return history;
         }
         
-        for (const auto& commit_id : commits_it->second) {
-            auto commit_it = commits_.find(commit_id);
-            if (commit_it != commits_.end()) {
-                history.push_back(commit_it->second);
+        for (const auto& commit_id : *commits_ptr) {
+            auto commit_ptr = commits_.find(commit_id);
+            if (commit_ptr) {
+                history.push_back(*commit_ptr);
             }
         }
         
@@ -496,13 +496,13 @@ public:
             return false;  // Can't delete main or current branch
         }
         
-        auto branch_it = branches_.find(branch_id);
-        if (branch_it == branches_.end()) {
+        auto branch_ptr = branches_.find(branch_id);
+        if (!branch_ptr) {
             return false;
         }
         
         // Only delete if merged (safety)
-        if (!branch_it->second.is_merged) {
+        if (!branch_ptr->is_merged) {
             return false;
         }
         
@@ -533,9 +533,9 @@ public:
             }
             
             // Show commit count
-            auto commits_it = branch_commits_.find(branch.id);
-            if (commits_it != branch_commits_.end()) {
-                ss << " [" << commits_it->second.size() << " commits]";
+            auto commits_ptr = branch_commits_.find(branch.id);
+            if (commits_ptr) {
+                ss << " [" << commits_ptr->size() << " commits]";
             }
             
             ss << "\n";
@@ -572,13 +572,13 @@ public:
         
         // Count commits since common ancestor
         auto count_since = [this](const std::string& branch, const std::string& ancestor) -> size_t {
-            auto commits = branch_commits_.find(branch);
-            if (commits == branch_commits_.end()) return 0;
+            auto commits_ptr = branch_commits_.find(branch);
+            if (!commits_ptr) return 0;
             
             size_t count = 0;
             bool found_ancestor = false;
             
-            for (auto it = commits->second.rbegin(); it != commits->second.rend(); ++it) {
+            for (auto it = commits_ptr->rbegin(); it != commits_ptr->rend(); ++it) {
                 if (found_ancestor) {
                     count++;
                 } else {
