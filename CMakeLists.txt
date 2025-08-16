@@ -7,6 +7,7 @@ project(immer-zipper VERSION 0.1.0 LANGUAGES CXX)
 
 option(ZIPPER_BUILD_TESTS "Build tests" ON)
 option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
+option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
 option(ZIPPER_WITH_CONCURRENCY "Enable concurrency module" OFF)
 option(ZIPPER_WITH_SERIALIZATION "Enable serialization module" OFF)
 option(ZIPPER_WITH_SNAPSHOTS "Enable snapshots module" OFF)
@@ -45,6 +46,18 @@ if(ZIPPER_WITH_SERIALIZATION)
         GIT_TAG v1.3.2
     )
     FetchContent_MakeAvailable(cereal)
+endif()
+
+# Optional: Google Benchmark for performance testing
+if(ZIPPER_BUILD_BENCHMARKS)
+    FetchContent_Declare(
+        benchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.8.3
+    )
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(benchmark)
 endif()
 
 # ============================================================================
@@ -177,6 +190,43 @@ endif()
 if(ZIPPER_BUILD_EXAMPLES)
     add_executable(minimal_example examples/minimal.cpp)
     target_link_libraries(minimal_example PRIVATE immer-zipper-core)
+    
+    # Performance test examples
+    add_executable(deep_recursion_test examples/deep_recursion_test.cpp)
+    target_link_libraries(deep_recursion_test PRIVATE immer-zipper-core)
+    
+    add_executable(complex_tree_test examples/complex_tree_test.cpp)
+    target_link_libraries(complex_tree_test PRIVATE immer-zipper-core)
+endif()
+
+# ============================================================================
+# Benchmarks
+# ============================================================================
+
+if(ZIPPER_BUILD_BENCHMARKS)
+    # Navigation benchmarks
+    add_executable(bench_navigation bench/bench_navigation.cpp)
+    target_link_libraries(bench_navigation PRIVATE immer-zipper-core benchmark::benchmark)
+    
+    # Modification benchmarks
+    add_executable(bench_modifications bench/bench_modifications.cpp)
+    target_link_libraries(bench_modifications PRIVATE immer-zipper-core benchmark::benchmark)
+    
+    # Structural sharing benchmarks
+    add_executable(bench_structural bench/bench_structural.cpp)
+    target_link_libraries(bench_structural PRIVATE immer-zipper-core benchmark::benchmark)
+    
+    # Depth performance benchmarks
+    add_executable(bench_depth bench/bench_depth.cpp)
+    target_link_libraries(bench_depth PRIVATE immer-zipper-core benchmark::benchmark)
+    
+    # Complex tree benchmarks
+    add_executable(bench_complex bench/bench_complex.cpp)
+    target_link_libraries(bench_complex PRIVATE immer-zipper-core benchmark::benchmark)
+    
+    # Main benchmark suite
+    add_executable(bench_main bench/bench_main.cpp)
+    target_link_libraries(bench_main PRIVATE immer-zipper-core benchmark::benchmark)
 endif()
 
 # ============================================================================
