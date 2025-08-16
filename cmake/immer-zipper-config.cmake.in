@@ -1,0 +1,18 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# Find required dependencies
+find_dependency(immer)
+
+# Include the export file
+include("${CMAKE_CURRENT_LIST_DIR}/immer-zipper-targets.cmake")
+
+# Provide variables for feature detection
+set(immer-zipper_WITH_CONCURRENCY @ZIPPER_WITH_CONCURRENCY@)
+set(immer-zipper_WITH_SERIALIZATION @ZIPPER_WITH_SERIALIZATION@)
+set(immer-zipper_WITH_SNAPSHOTS @ZIPPER_WITH_SNAPSHOTS@)
+set(immer-zipper_WITH_TRANSIENTS @ZIPPER_WITH_TRANSIENTS@)
+set(immer-zipper_WITH_BRANCHING @ZIPPER_WITH_BRANCHING@)
+
+check_required_components(immer-zipper)

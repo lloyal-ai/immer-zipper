@@ -1,0 +1,236 @@
+cmake_minimum_required(VERSION 3.14)
+project(immer-zipper VERSION 0.1.0 LANGUAGES CXX)
+
+# ============================================================================
+# Options
+# ============================================================================
+
+option(ZIPPER_BUILD_TESTS "Build tests" ON)
+option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
+option(ZIPPER_WITH_CONCURRENCY "Enable concurrency module" OFF)
+option(ZIPPER_WITH_SERIALIZATION "Enable serialization module" OFF)
+option(ZIPPER_WITH_SNAPSHOTS "Enable snapshots module" OFF)
+option(ZIPPER_WITH_TRANSIENTS "Enable transients module" OFF)
+option(ZIPPER_WITH_BRANCHING "Enable branching module" OFF)
+
+# ============================================================================
+# Dependencies
+# ============================================================================
+
+include(FetchContent)
+
+# Fetch immer if not available
+FetchContent_Declare(
+    immer
+    GIT_REPOSITORY https://github.com/arximboldi/immer.git
+    GIT_TAG v0.8.1
+)
+FetchContent_MakeAvailable(immer)
+
+# Optional: Catch2 for tests
+if(ZIPPER_BUILD_TESTS)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.4.0
+    )
+    FetchContent_MakeAvailable(Catch2)
+endif()
+
+# Optional: cereal for serialization
+if(ZIPPER_WITH_SERIALIZATION)
+    FetchContent_Declare(
+        cereal
+        GIT_REPOSITORY https://github.com/USCiLab/cereal.git
+        GIT_TAG v1.3.2
+    )
+    FetchContent_MakeAvailable(cereal)
+endif()
+
+# ============================================================================
+# Core header-only library (INTERFACE)
+# ============================================================================
+
+add_library(immer-zipper-core INTERFACE)
+add_library(immer-zipper::core ALIAS immer-zipper-core)
+
+target_include_directories(immer-zipper-core INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(immer-zipper-core INTERFACE immer)
+
+target_compile_features(immer-zipper-core INTERFACE cxx_std_20)
+
+# ============================================================================
+# Optional modules as INTERFACE libraries
+# ============================================================================
+
+# Concurrency module
+if(ZIPPER_WITH_CONCURRENCY)
+    add_library(immer-zipper-concurrency INTERFACE)
+    add_library(immer-zipper::concurrency ALIAS immer-zipper-concurrency)
+    
+    target_link_libraries(immer-zipper-concurrency INTERFACE immer-zipper-core)
+    target_compile_definitions(immer-zipper-concurrency INTERFACE ZIPPER_WITH_CONCURRENCY=1)
+endif()
+
+# Serialization module
+if(ZIPPER_WITH_SERIALIZATION)
+    add_library(immer-zipper-serialization INTERFACE)
+    add_library(immer-zipper::serialization ALIAS immer-zipper-serialization)
+    
+    target_link_libraries(immer-zipper-serialization INTERFACE 
+        immer-zipper-core
+        cereal
+    )
+    target_compile_definitions(immer-zipper-serialization INTERFACE 
+        ZIPPER_WITH_SERIALIZATION=1
+        ZIPPER_WITH_CEREAL=1
+    )
+endif()
+
+# Snapshots module
+if(ZIPPER_WITH_SNAPSHOTS)
+    add_library(immer-zipper-snapshots INTERFACE)
+    add_library(immer-zipper::snapshots ALIAS immer-zipper-snapshots)
+    
+    target_link_libraries(immer-zipper-snapshots INTERFACE immer-zipper-core)
+    target_compile_definitions(immer-zipper-snapshots INTERFACE ZIPPER_WITH_SNAPSHOTS=1)
+endif()
+
+# Transients module
+if(ZIPPER_WITH_TRANSIENTS)
+    add_library(immer-zipper-transients INTERFACE)
+    add_library(immer-zipper::transients ALIAS immer-zipper-transients)
+    
+    target_link_libraries(immer-zipper-transients INTERFACE immer-zipper-core)
+    target_compile_definitions(immer-zipper-transients INTERFACE ZIPPER_WITH_TRANSIENTS=1)
+endif()
+
+# Branching module
+if(ZIPPER_WITH_BRANCHING)
+    add_library(immer-zipper-branching INTERFACE)
+    add_library(immer-zipper::branching ALIAS immer-zipper-branching)
+    
+    target_link_libraries(immer-zipper-branching INTERFACE immer-zipper-core)
+    target_compile_definitions(immer-zipper-branching INTERFACE ZIPPER_WITH_BRANCHING=1)
+endif()
+
+# ============================================================================
+# Convenience target with all enabled modules
+# ============================================================================
+
+add_library(immer-zipper-all INTERFACE)
+add_library(immer-zipper::all ALIAS immer-zipper-all)
+
+target_link_libraries(immer-zipper-all INTERFACE immer-zipper-core)
+
+if(ZIPPER_WITH_CONCURRENCY)
+    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-concurrency)
+endif()
+if(ZIPPER_WITH_SERIALIZATION)
+    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-serialization)
+endif()
+if(ZIPPER_WITH_SNAPSHOTS)
+    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-snapshots)
+endif()
+if(ZIPPER_WITH_TRANSIENTS)
+    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-transients)
+endif()
+if(ZIPPER_WITH_BRANCHING)
+    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-branching)
+endif()
+
+# ============================================================================
+# Tests
+# ============================================================================
+
+if(ZIPPER_BUILD_TESTS)
+    enable_testing()
+    
+    add_executable(test_core_invariants tests/test_core_invariants.cpp)
+    target_link_libraries(test_core_invariants 
+        PRIVATE 
+        immer-zipper-core
+        Catch2::Catch2WithMain
+    )
+    
+    include(CTest)
+    include(Catch)
+    catch_discover_tests(test_core_invariants)
+endif()
+
+# ============================================================================
+# Examples
+# ============================================================================
+
+if(ZIPPER_BUILD_EXAMPLES)
+    add_executable(minimal_example examples/minimal.cpp)
+    target_link_libraries(minimal_example PRIVATE immer-zipper-core)
+endif()
+
+# ============================================================================
+# Installation
+# ============================================================================
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+# Install headers
+install(DIRECTORY include/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# Install targets
+install(TARGETS 
+    immer-zipper-core
+    EXPORT immer-zipper-targets
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# Install optional targets if they exist
+if(TARGET immer-zipper-concurrency)
+    install(TARGETS immer-zipper-concurrency EXPORT immer-zipper-targets)
+endif()
+if(TARGET immer-zipper-serialization)
+    install(TARGETS immer-zipper-serialization EXPORT immer-zipper-targets)
+endif()
+if(TARGET immer-zipper-snapshots)
+    install(TARGETS immer-zipper-snapshots EXPORT immer-zipper-targets)
+endif()
+if(TARGET immer-zipper-transients)
+    install(TARGETS immer-zipper-transients EXPORT immer-zipper-targets)
+endif()
+if(TARGET immer-zipper-branching)
+    install(TARGETS immer-zipper-branching EXPORT immer-zipper-targets)
+endif()
+
+# Export targets
+install(EXPORT immer-zipper-targets
+    FILE immer-zipper-targets.cmake
+    NAMESPACE immer-zipper::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/immer-zipper
+)
+
+# Create config file
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/immer-zipper-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/immer-zipper-config.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/immer-zipper
+)
+
+# Create version file
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/immer-zipper-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+# Install config files
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/immer-zipper-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/immer-zipper-config-version.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/immer-zipper
+)
