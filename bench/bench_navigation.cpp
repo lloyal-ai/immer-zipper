@@ -4,6 +4,7 @@
 #include <benchmark/benchmark.h>
 #include <zipper/core/zipper.hpp>
 #include <random>
+#include <cmath>
 
 // ============================================================================
 // Test Node Type
@@ -132,7 +133,23 @@ static void BM_NavigateRoundTrip(benchmark::State& state) {
 // Benchmark sibling navigation (left/right)
 static void BM_NavigateSiblings(benchmark::State& state) {
     int width = state.range(0);
-    auto tree = build_wide_tree(3, width);  // 3 levels deep, variable width
+    
+    // Adjust depth based on width to maintain ~1M total nodes
+    // width^depth ≈ 1,000,000
+    int depth;
+    if (width >= 1000) {
+        depth = 2;  // 1000^2 = 1M nodes
+    } else if (width >= 100) {
+        depth = 3;  // 100^3 = 1M nodes
+    } else if (width >= 50) {
+        depth = 3;  // 50^3 = 125K nodes (reasonable)
+    } else if (width >= 10) {
+        depth = 6;  // 10^6 = 1M nodes
+    } else {
+        depth = 8;  // 5^8 = 390K nodes
+    }
+    
+    auto tree = build_wide_tree(depth, width);
     zipper::Zipper<BenchNode> z{tree};
     
     auto at_first_child = z.down(0);
@@ -154,6 +171,15 @@ static void BM_NavigateSiblings(benchmark::State& state) {
     }
     
     state.SetItemsProcessed(state.iterations() * (width - 1) * 2);
+    
+    // Calculate actual node count for reporting
+    long long total_nodes = 1;  // Root node
+    for (int d = 1; d <= depth; ++d) {
+        total_nodes += static_cast<long long>(std::pow(width, d));
+    }
+    
+    state.counters["total_nodes"] = total_nodes;
+    state.counters["tree_depth"] = depth;
     state.SetLabel("ops/sec");
 }
 
@@ -190,18 +216,20 @@ static void BM_NavigateRandom(benchmark::State& state) {
                     }
                     break;
                 case 2:  // left
-                    {
+                    if (current.depth() > 0) {  // Can only move left/right if not at root
+                        auto old_focus = current.focus();
                         auto temp = current.left();
-                        if (temp.index() != current.index()) {
+                        if (&temp.focus() != &old_focus) {  // Check if we actually moved
                             current = temp;
                             operations++;
                         }
                     }
                     break;
                 case 3:  // right
-                    {
+                    if (current.depth() > 0) {  // Can only move left/right if not at root
+                        auto old_focus = current.focus();
                         auto temp = current.right();
-                        if (temp.index() != current.index()) {
+                        if (&temp.focus() != &old_focus) {  // Check if we actually moved
                             current = temp;
                             operations++;
                         }

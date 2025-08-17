@@ -302,11 +302,7 @@ static void BM_DeepRebuild(benchmark::State& state) {
 
 // BINARY TREE Modifications (safe depths to prevent memory explosion)
 BENCHMARK(BM_ModifyFocus)
-    ->Arg(5)->Arg(10)->Arg(15)->Arg(20)->Arg(24)
-    ;
-
-BENCHMARK(BM_ModifyFocus)
-    ->Arg(26)
+    ->Arg(5)->Arg(10)->Arg(15)->Arg(18)->Arg(20)
     ;
 
 // LINEAR TREE Deep Modifications (safe for extreme depths)

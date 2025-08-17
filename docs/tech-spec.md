@@ -233,6 +233,34 @@ Key features:
 
 ---
 
+## Known Limitations
+
+### Deep Tree Stack Overflow
+**Issue**: Extremely deep trees (>50,000 levels) may cause stack overflow during destruction.
+
+**Cause**: The immer library uses reference-counted memory management by default. When deeply nested structures go out of scope, the destructor chain becomes recursive:
+- Parent destructor → destroys children vector
+- Each child box destructor → destroys its node
+- That node's destructor → destroys its children
+- Continues recursively for entire depth
+
+**Practical Limits** (based on typical stack sizes):
+- 8MB stack (default macOS): ~50,000-80,000 depth safely
+- 64MB stack: ~400,000-500,000 depth
+- Beyond these limits: Segmentation fault
+
+**Workarounds**:
+1. **Increase stack size**: `ulimit -s 65536` (temporary)
+2. **Use garbage collection**: Configure with GC memory policy (see below)
+3. **Limit tree depth**: Design algorithms to work within practical limits
+4. **Batch processing**: Process deep trees in chunks rather than all at once
+
+**Future Solutions**:
+- Implement iterative destruction using work queue (planned)
+- Provide GC memory policy option (see Configuration section)
+
+---
+
 ## Remaining Implementation Tasks
 
 ### ✅ Core Implementation (FULLY COMPLETED)

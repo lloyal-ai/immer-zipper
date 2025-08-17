@@ -81,6 +81,16 @@ CURRENT_STACK=$(ulimit -s)
 if [ "$CURRENT_STACK" -lt 65536 ]; then
     echo -e "${YELLOW}Attempting to increase stack size for deep recursion tests...${NC}"
     ulimit -s 65536 2>/dev/null || echo -e "${YELLOW}Note: Could not increase stack size (requires sudo on macOS). Using default.${NC}"
+    FINAL_STACK=$(ulimit -s)
+    if [ "$FINAL_STACK" -lt 65536 ]; then
+        echo -e "${YELLOW}⚠️  WARNING: Stack size is ${FINAL_STACK}KB (< 64MB)${NC}"
+        echo -e "${YELLOW}   Deep tree benchmarks (>50k depth) may segfault.${NC}"
+        echo -e "${YELLOW}   To run extreme depth tests safely:${NC}"
+        echo -e "${YELLOW}   1. Increase stack: ulimit -s 65536${NC}"
+        echo -e "${YELLOW}   2. Or compile with: -DZIPPER_USE_GC_MEMORY=1 (requires libgc)${NC}"
+    fi
+else
+    echo -e "${GREEN}Stack size is sufficient (${CURRENT_STACK}KB) for deep tree tests${NC}"
 fi
 
 # Display system configuration
@@ -92,10 +102,9 @@ echo "  Stack Size: $(ulimit -s) KB"
 echo "  Build Type: Release"
 echo ""
 echo -e "${GREEN}Benchmark Configuration:${NC}"
-echo "  Safe Binary Tree Depth: 24 (uses ~1.3GB)"
-echo "  Stress Binary Tree Depth: 26 (uses ~5GB)"
-echo "  Safe Linear Tree Depth: 100,000 (uses ~8MB)"
-echo "  Tests marked 'STRESS' use significant memory"
+echo "  Safe Binary Tree Depth: 20 (1M nodes, ~80MB)"
+echo "  Safe Linear Tree Depth: 10,000+ (uses ~1MB)"
+echo "  Maximum tested siblings: 1,000"
 echo ""
 
 # Run benchmarks

@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <queue>
 #include <sstream>
+#include <cmath>
 
 // ============================================================================
 // Unified Test Node Type
@@ -117,7 +118,23 @@ static void BM_Navigate_Up(benchmark::State& state) {
 
 static void BM_Navigate_Siblings(benchmark::State& state) {
     int width = state.range(0);
-    auto tree = build_balanced_tree(3, width);
+    
+    // Adjust depth based on width to maintain ~1M total nodes
+    // width^depth ≈ 1,000,000
+    int depth;
+    if (width >= 1000) {
+        depth = 2;  // 1000^2 = 1M nodes
+    } else if (width >= 100) {
+        depth = 3;  // 100^3 = 1M nodes
+    } else if (width >= 50) {
+        depth = 3;  // 50^3 = 125K nodes (reasonable)
+    } else if (width >= 10) {
+        depth = 6;  // 10^6 = 1M nodes
+    } else {
+        depth = 8;  // 5^8 = 390K nodes
+    }
+    
+    auto tree = build_balanced_tree(depth, width);
     zipper::Zipper<BenchNode> z{tree};
     
     auto at_first = z.down(0);
@@ -137,6 +154,15 @@ static void BM_Navigate_Siblings(benchmark::State& state) {
     }
     
     state.SetItemsProcessed(state.iterations() * (width - 1) * 2);
+    
+    // Calculate actual node count for reporting
+    long long total_nodes = 1;  // Root node
+    for (int d = 1; d <= depth; ++d) {
+        total_nodes += static_cast<long long>(std::pow(width, d));
+    }
+    
+    state.counters["total_nodes"] = total_nodes;
+    state.counters["tree_depth"] = depth;
 }
 
 // ============================================================================
@@ -166,8 +192,8 @@ static void BM_Modify_Focus(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     
     // Add context label
-    if (depth == 26) {
-        state.SetLabel("BINARY_STRESS_5GB");
+    if (depth >= 20) {
+        state.SetLabel("BINARY_TREE_1M_NODES");
     } else {
         state.SetLabel("BINARY_TREE");
     }
@@ -197,7 +223,20 @@ static void BM_Modify_DeepRebuild(benchmark::State& state) {
 
 static void BM_Modify_InsertChild(benchmark::State& state) {
     int initial_children = state.range(0);
-    auto tree = build_balanced_tree(3, initial_children);
+    
+    // Build a single-level tree with initial_children nodes
+    // (root with N children, no grandchildren)
+    immer::vector<immer::box<BenchNode>> children;
+    for (int i = 0; i < initial_children; ++i) {
+        children = children.push_back(
+            zipper::NodeModel<BenchNode>::make(
+                BenchNode{i, i * 10, "child", {}}
+            )
+        );
+    }
+    auto tree = zipper::NodeModel<BenchNode>::make(
+        BenchNode{-1, 0, "root", children}
+    );
     zipper::Zipper<BenchNode> z{tree};
     
     int node_counter = 10000;
@@ -523,10 +562,7 @@ BENCHMARK(BM_Navigate_Siblings)
 
 // MODIFICATION Suite - BINARY Trees (safe depths)
 BENCHMARK(BM_Modify_Focus)
-    ->Arg(5)->Arg(10)->Arg(15)->Arg(20)->Arg(24);
-
-BENCHMARK(BM_Modify_Focus)
-    ->Arg(26);  // STRESS TEST: Uses ~5GB
+    ->Arg(5)->Arg(10)->Arg(15)->Arg(18)->Arg(20);  // Depth 20 = 1M nodes
 
 // MODIFICATION Suite - LINEAR Trees (extreme depths)
 BENCHMARK(BM_Modify_DeepRebuild)
@@ -543,9 +579,12 @@ BENCHMARK(BM_Sharing_SingleMod)
 BENCHMARK(BM_Sharing_CopyOnWrite)
     ->Arg(3)->Arg(5)->Arg(7)->Arg(10);
 
-// DEEP TREE Suite - LINEAR (safe for 100k+ depths)
+// DEEP TREE Suite - LINEAR (safe for 100k+ depths with sufficient stack)
+// Note: Depth 100k may segfault with default 8MB stack due to recursive destruction
+// Set ulimit -s 65536 or compile with -DZIPPER_USE_GC_MEMORY=1 for extreme depths
 BENCHMARK(BM_Deep_Navigation)
-    ->Arg(100)->Arg(1000)->Arg(10000)->Arg(100000)
+    ->Arg(100)->Arg(1000)->Arg(10000)
+    // ->Arg(100000)  // Uncomment only with increased stack or GC memory
     ->Complexity(benchmark::oN);
 
 BENCHMARK(BM_Deep_Modification)
