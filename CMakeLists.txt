@@ -88,10 +88,10 @@ target_include_directories(immer-zipper-core INTERFACE
 
 target_link_libraries(immer-zipper-core INTERFACE immer)
 
-target_compile_features(immer-zipper-core INTERFACE cxx_std_17)
+target_compile_features(immer-zipper-core INTERFACE cxx_std_20)
 
 # Set C++ standard explicitly for better compatibility
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -183,9 +183,44 @@ if(ZIPPER_BUILD_TESTS)
     enable_testing()
     include(CTest)
     
-    # Comprehensive test suite with all invariants and patterns
-    add_executable(test_complete tests/test_complete.cpp)
-    target_compile_definitions(test_complete PRIVATE
+    # Catch2 unit tests
+    if(TARGET Catch2::Catch2WithMain)
+        add_executable(zipper_unit_tests
+            tests/unit/test_invariants.cpp
+        )
+        target_link_libraries(zipper_unit_tests PRIVATE 
+            immer-zipper-core
+            Catch2::Catch2WithMain
+        )
+        add_test(NAME unit_tests COMMAND zipper_unit_tests)
+    endif()
+    
+    # Module tests (standalone)
+    if(ZIPPER_WITH_SERIALIZATION)
+        add_executable(test_serialization tests/modules/test_serialization.cpp)
+        target_compile_definitions(test_serialization PRIVATE ZIPPER_WITH_SERIALIZATION=1)
+        target_link_libraries(test_serialization PRIVATE immer-zipper-serialization)
+        if(TARGET cereal::cereal)
+            target_link_libraries(test_serialization PRIVATE cereal::cereal)
+            target_compile_definitions(test_serialization PRIVATE ZIPPER_WITH_CEREAL=1)
+        endif()
+        add_test(NAME serialization COMMAND test_serialization)
+    endif()
+    
+    if(ZIPPER_WITH_SNAPSHOTS)
+        add_executable(test_snapshots tests/modules/test_snapshots.cpp)
+        target_compile_definitions(test_snapshots PRIVATE ZIPPER_WITH_SNAPSHOTS=1)
+        target_link_libraries(test_snapshots PRIVATE immer-zipper-snapshots)
+        add_test(NAME snapshots COMMAND test_snapshots)
+    endif()
+    
+    # Integration tests
+    add_executable(test_smoke tests/integration/test_smoke.cpp)
+    target_link_libraries(test_smoke PRIVATE immer-zipper-core)
+    add_test(NAME smoke_test COMMAND test_smoke)
+    
+    add_executable(test_all_modules tests/integration/test_all_modules.cpp)
+    target_compile_definitions(test_all_modules PRIVATE
         ZIPPER_WITH_SERIALIZATION=1
         ZIPPER_WITH_SNAPSHOTS=1
         ZIPPER_WITH_TRANSIENTS=1
@@ -193,13 +228,21 @@ if(ZIPPER_BUILD_TESTS)
         ZIPPER_WITH_BRANCHING=1
         ZIPPER_MEMORY_THREADSAFE=1
     )
-    target_link_libraries(test_complete PRIVATE immer-zipper-all)
+    target_link_libraries(test_all_modules PRIVATE immer-zipper-all)
     if(TARGET cereal::cereal)
-        target_link_libraries(test_complete PRIVATE cereal::cereal)
-        target_compile_definitions(test_complete PRIVATE ZIPPER_WITH_CEREAL=1)
+        target_link_libraries(test_all_modules PRIVATE cereal::cereal)
+        target_compile_definitions(test_all_modules PRIVATE ZIPPER_WITH_CEREAL=1)
     endif()
+    add_test(NAME integration COMMAND test_all_modules)
     
-    add_test(NAME test_complete COMMAND test_complete)
+    # Performance tests
+    add_executable(test_deep_trees tests/performance/test_deep_trees.cpp)
+    target_link_libraries(test_deep_trees PRIVATE immer-zipper-core)
+    add_test(NAME deep_trees COMMAND test_deep_trees)
+    
+    add_executable(test_complex_trees tests/performance/test_complex_trees.cpp)
+    target_link_libraries(test_complex_trees PRIVATE immer-zipper-core)
+    add_test(NAME complex_trees COMMAND test_complex_trees)
 endif()
 
 # ============================================================================
@@ -209,13 +252,6 @@ endif()
 if(ZIPPER_BUILD_EXAMPLES)
     add_executable(minimal_example examples/minimal.cpp)
     target_link_libraries(minimal_example PRIVATE immer-zipper-core)
-    
-    # Performance test examples
-    add_executable(deep_recursion_test examples/deep_recursion_test.cpp)
-    target_link_libraries(deep_recursion_test PRIVATE immer-zipper-core)
-    
-    add_executable(complex_tree_test examples/complex_tree_test.cpp)
-    target_link_libraries(complex_tree_test PRIVATE immer-zipper-core)
 endif()
 
 # ============================================================================
