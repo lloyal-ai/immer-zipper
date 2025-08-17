@@ -2,7 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_SNAPSHOTS
+// This module is always enabled
 
 #include "../core/zipper.hpp"
 #include "../core/history.hpp"
@@ -434,4 +434,3 @@ public:
 
 } // namespace zipper
 
-#endif // ZIPPER_WITH_SNAPSHOTS

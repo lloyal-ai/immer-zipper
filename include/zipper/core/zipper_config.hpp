@@ -23,26 +23,16 @@
 #define ZIPPER_NO_EXCEPTIONS 0
 #endif
 
-// Optional module flags
-#ifndef ZIPPER_WITH_CONCURRENCY
-#define ZIPPER_WITH_CONCURRENCY 0
-#endif
+// ALL PATTERNS ARE ALWAYS ENABLED!
+// No more optional modules - everything is core functionality.
+#define ZIPPER_WITH_CONCURRENCY 1
+#define ZIPPER_WITH_SERIALIZATION 1
+#define ZIPPER_WITH_SNAPSHOTS 1
+#define ZIPPER_WITH_TRANSIENTS 1
+#define ZIPPER_WITH_BRANCHING 1
 
-#ifndef ZIPPER_WITH_SERIALIZATION
-#define ZIPPER_WITH_SERIALIZATION 0
-#endif
-
-#ifndef ZIPPER_WITH_SNAPSHOTS
-#define ZIPPER_WITH_SNAPSHOTS 0
-#endif
-
-#ifndef ZIPPER_WITH_TRANSIENTS
-#define ZIPPER_WITH_TRANSIENTS 0
-#endif
-
-#ifndef ZIPPER_WITH_BRANCHING
-#define ZIPPER_WITH_BRANCHING 0
-#endif
+// We always use cereal for serialization
+#define ZIPPER_WITH_CEREAL 1
 
 // Garbage collection support (requires libgc)
 #ifndef ZIPPER_USE_GC_MEMORY

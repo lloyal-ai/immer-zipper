@@ -2,7 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_CONCURRENCY
+// Concurrency support is always enabled
 
 #include "../core/zipper.hpp"
 #include <atomic>
@@ -476,5 +476,3 @@ ConcurrentZipper<Zipper> make_concurrent(const Zipper& z) {
 }
 
 } // namespace zipper
-
-#endif // ZIPPER_WITH_CONCURRENCY
