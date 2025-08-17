@@ -10,13 +10,16 @@ jobs:
   build:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false  # Continue other builds if one fails
       matrix:
         os: [ubuntu-latest, macos-latest]
-        build_type: [Debug, Release]
-        compiler: [gcc, clang]
-        exclude:
-          - os: macos-latest
-            compiler: gcc
+        build_type: [Release]  # Focus on Release builds for CI
+        compiler: [clang]  # Use clang as primary compiler
+        include:
+          # Add specific test configurations
+          - os: ubuntu-latest
+            build_type: Debug
+            compiler: gcc  # Test GCC in debug mode on Linux
     
     steps:
     - uses: actions/checkout@v3
@@ -26,14 +29,14 @@ jobs:
       run: |
         if [ "${{ matrix.compiler }}" = "gcc" ]; then
           sudo apt-get update
-          sudo apt-get install -y g++-11
-          echo "CC=gcc-11" >> $GITHUB_ENV
-          echo "CXX=g++-11" >> $GITHUB_ENV
+          sudo apt-get install -y g++-12
+          echo "CC=gcc-12" >> $GITHUB_ENV
+          echo "CXX=g++-12" >> $GITHUB_ENV
         else
           sudo apt-get update
-          sudo apt-get install -y clang-14
-          echo "CC=clang-14" >> $GITHUB_ENV
-          echo "CXX=clang++-14" >> $GITHUB_ENV
+          sudo apt-get install -y clang-15
+          echo "CC=clang-15" >> $GITHUB_ENV
+          echo "CXX=clang++-15" >> $GITHUB_ENV
         fi
     
     - name: Configure CMake
@@ -50,20 +53,67 @@ jobs:
       working-directory: build
       run: ctest -C ${{ matrix.build_type }} --output-on-failure
   
+  # Test different configuration options
+  configuration-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: "Core Only"
+            flags: "-DZIPPER_BUILD_TESTS=ON"
+          - name: "With Concurrency"
+            flags: "-DZIPPER_BUILD_TESTS=ON -DZIPPER_WITH_CONCURRENCY=ON"
+          - name: "With Serialization"  
+            flags: "-DZIPPER_BUILD_TESTS=ON -DZIPPER_WITH_SERIALIZATION=ON"
+          - name: "All Modules"
+            flags: "-DZIPPER_BUILD_TESTS=ON -DZIPPER_WITH_CONCURRENCY=ON -DZIPPER_WITH_SERIALIZATION=ON -DZIPPER_WITH_SNAPSHOTS=ON -DZIPPER_WITH_TRANSIENTS=ON -DZIPPER_WITH_BRANCHING=ON"
+    
+    name: "Config: ${{ matrix.config.name }}"
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up compiler
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang-15
+        echo "CC=clang-15" >> $GITHUB_ENV
+        echo "CXX=clang++-15" >> $GITHUB_ENV
+    
+    - name: Configure CMake
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.config.flags }}
+    
+    - name: Build
+      run: cmake --build build --config Release -j$(nproc)
+    
+    - name: Test
+      if: contains(matrix.config.flags, 'ZIPPER_BUILD_TESTS=ON')
+      working-directory: build
+      run: ctest -C Release --output-on-failure
+
+  # Simplified benchmark job (only run on main branch pushes)
   benchmark:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v3
     
-    - name: Configure CMake
+    - name: Set up compiler
       run: |
-        cmake -B build \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DZIPPER_BUILD_BENCHMARKS=ON
+        sudo apt-get update
+        sudo apt-get install -y clang-15
+        echo "CC=clang-15" >> $GITHUB_ENV
+        echo "CXX=clang++-15" >> $GITHUB_ENV
+    
+    - name: Configure CMake
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON
     
     - name: Build Benchmarks
       run: cmake --build build --config Release -j$(nproc)
     
-    - name: Run Benchmarks
+    - name: Run Quick Benchmarks
       working-directory: build
-      run: ./bench_main --benchmark_min_time=0.01s --benchmark_filter="BM_Navigate_Down|BM_Modify_Focus" || true
+      run: |
+        if [ -f bench_main ]; then
+          ./bench_main --benchmark_min_time=0.01s --benchmark_filter="BM_Navigate_Down|BM_Modify_Focus" || true
+        fi

@@ -88,7 +88,12 @@ target_include_directories(immer-zipper-core INTERFACE
 
 target_link_libraries(immer-zipper-core INTERFACE immer)
 
-target_compile_features(immer-zipper-core INTERFACE cxx_std_20)
+target_compile_features(immer-zipper-core INTERFACE cxx_std_17)
+
+# Set C++ standard explicitly for better compatibility
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ============================================================================
 # Optional modules as INTERFACE libraries
