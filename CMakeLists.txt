@@ -5,9 +5,16 @@ project(immer-zipper VERSION 0.1.0 LANGUAGES CXX)
 # Options
 # ============================================================================
 
-option(ZIPPER_BUILD_TESTS "Build tests" ON)
-option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
-option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
+# Only build tests/examples/benchmarks if this is the main project
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    option(ZIPPER_BUILD_TESTS "Build tests" ON)
+    option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
+    option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
+else()
+    option(ZIPPER_BUILD_TESTS "Build tests" OFF)
+    option(ZIPPER_BUILD_EXAMPLES "Build examples" OFF)
+    option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
+endif()
 option(ZIPPER_WITH_CONCURRENCY "Enable concurrency module" OFF)
 option(ZIPPER_WITH_SERIALIZATION "Enable serialization module" OFF)
 option(ZIPPER_WITH_SNAPSHOTS "Enable snapshots module" OFF)
@@ -21,6 +28,13 @@ option(ZIPPER_WITH_BRANCHING "Enable branching module" OFF)
 include(FetchContent)
 
 # Fetch immer if not available
+# Disable immer's tests and tools to avoid dependency issues
+set(immer_BUILD_TESTS OFF CACHE BOOL "")
+set(immer_BUILD_EXAMPLES OFF CACHE BOOL "")
+set(immer_BUILD_DOCS OFF CACHE BOOL "")
+set(immer_BUILD_EXTRAS OFF CACHE BOOL "")
+set(DISABLE_FREE_LIST_TESTS ON CACHE BOOL "")
+
 FetchContent_Declare(
     immer
     GIT_REPOSITORY https://github.com/arximboldi/immer.git
