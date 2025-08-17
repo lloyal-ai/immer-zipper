@@ -75,10 +75,10 @@ jobs:
     steps:
     - uses: actions/checkout@v3
     
-    - name: Set up compiler
+    - name: Set up compiler and dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang-17
+        sudo apt-get install -y clang-17 libboost-serialization-dev
         echo "CC=clang-17" >> $GITHUB_ENV
         echo "CXX=clang++-17" >> $GITHUB_ENV
     

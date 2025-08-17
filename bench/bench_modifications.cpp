@@ -127,8 +127,8 @@ static void BM_InsertChild(benchmark::State& state) {
     state.SetLabel("inserts/sec");
 }
 
-// Benchmark append_child operations
-static void BM_AppendChild(benchmark::State& state) {
+// Benchmark insert_child operations
+static void BM_InsertChild_AtRoot(benchmark::State& state) {
     int initial_children = state.range(0);
     auto tree = build_tree(3, initial_children);
     zipper::Zipper<ModNode> z{tree};
@@ -139,12 +139,12 @@ static void BM_AppendChild(benchmark::State& state) {
             ModNode{node_counter++, node_counter * 10, {}}
         );
         
-        auto modified = z.append_child(new_child);
+        auto modified = z.insert_child(new_child);
         benchmark::DoNotOptimize(modified);
     }
     
     state.SetItemsProcessed(state.iterations());
-    state.SetLabel("appends/sec");
+    state.SetLabel("inserts/sec");
 }
 
 // Benchmark remove_child operations
@@ -315,7 +315,7 @@ BENCHMARK(BM_InsertChild)
     ->Arg(5)->Arg(10)->Arg(50)->Arg(100)->Arg(1000)
     ;
 
-BENCHMARK(BM_AppendChild)
+BENCHMARK(BM_InsertChild_AtRoot)
     ->Arg(5)->Arg(10)->Arg(50)->Arg(100)->Arg(1000)
     ;
 

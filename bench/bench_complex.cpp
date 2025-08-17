@@ -246,7 +246,7 @@ static void BM_FilesystemBatchUpdate(benchmark::State& state) {
                 auto new_file = zipper::NodeModel<ComplexNode>::make(
                     ComplexNode{"new_file", i * 10, {}}
                 );
-                z = current.append_child(new_file);
+                z = current.insert_child(new_file);
             } else if (i % 3 == 1) {
                 // Modify metadata
                 z = current.modify_focus([i](const ComplexNode& n) {
@@ -332,7 +332,7 @@ static void BM_OrgChartRestructure(benchmark::State& state) {
             // Navigate to sibling manager
             if (manager.index() < manager.parent_children_count() - 1) {
                 auto sibling = manager.right();
-                sibling = sibling.append_child(report);
+                sibling = sibling.insert_child(report);
             }
         }
         
@@ -340,7 +340,7 @@ static void BM_OrgChartRestructure(benchmark::State& state) {
         auto new_report = zipper::NodeModel<ComplexNode>::make(
             ComplexNode{"new_employee", 500, {}}
         );
-        manager = manager.append_child(new_report);
+        manager = manager.insert_child(new_report);
         
         benchmark::DoNotOptimize(manager);
     }
