@@ -29,20 +29,22 @@ jobs:
       run: |
         if [ "${{ matrix.compiler }}" = "gcc" ]; then
           sudo apt-get update
-          sudo apt-get install -y g++-12
-          echo "CC=gcc-12" >> $GITHUB_ENV
-          echo "CXX=g++-12" >> $GITHUB_ENV
+          sudo apt-get install -y g++-13
+          echo "CC=gcc-13" >> $GITHUB_ENV
+          echo "CXX=g++-13" >> $GITHUB_ENV
         else
           sudo apt-get update
-          sudo apt-get install -y clang-15
-          echo "CC=clang-15" >> $GITHUB_ENV
-          echo "CXX=clang++-15" >> $GITHUB_ENV
+          sudo apt-get install -y clang-17
+          echo "CC=clang-17" >> $GITHUB_ENV
+          echo "CXX=clang++-17" >> $GITHUB_ENV
         fi
     
     - name: Configure CMake
       run: |
         cmake -B build \
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+          -DCMAKE_CXX_STANDARD=20 \
+          -DCMAKE_CXX_STANDARD_REQUIRED=ON \
           -DZIPPER_BUILD_TESTS=ON \
           -DZIPPER_BUILD_EXAMPLES=ON
     
@@ -76,12 +78,12 @@ jobs:
     - name: Set up compiler
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang-15
-        echo "CC=clang-15" >> $GITHUB_ENV
-        echo "CXX=clang++-15" >> $GITHUB_ENV
+        sudo apt-get install -y clang-17
+        echo "CC=clang-17" >> $GITHUB_ENV
+        echo "CXX=clang++-17" >> $GITHUB_ENV
     
     - name: Configure CMake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.config.flags }}
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON ${{ matrix.config.flags }}
     
     - name: Build
       run: cmake --build build --config Release -j$(nproc)
@@ -101,12 +103,12 @@ jobs:
     - name: Set up compiler
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang-15
-        echo "CC=clang-15" >> $GITHUB_ENV
-        echo "CXX=clang++-15" >> $GITHUB_ENV
+        sudo apt-get install -y clang-17
+        echo "CC=clang-17" >> $GITHUB_ENV
+        echo "CXX=clang++-17" >> $GITHUB_ENV
     
     - name: Configure CMake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DZIPPER_BUILD_BENCHMARKS=ON
     
     - name: Build Benchmarks
       run: cmake --build build --config Release -j$(nproc)
