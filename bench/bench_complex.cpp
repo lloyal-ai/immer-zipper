@@ -5,6 +5,7 @@
 #include <zipper/core/zipper.hpp>
 #include <random>
 #include <sstream>
+#include <functional>
 
 // ============================================================================
 // Test Node Type
@@ -146,7 +147,11 @@ static void BM_NavigateFilesystem(benchmark::State& state) {
                 operations++;
                 
                 // Browse siblings (other dirs and files)
-                for (int i = 0; i < 3 && current.index() < current.parent_children_count() - 1; ++i) {
+                auto current_idx = current.breadcrumbs().empty() ? 0 : current.breadcrumbs().back().idx;
+                auto parent_child_count = current.breadcrumbs().empty() ? 
+                    current.focus().children_.size() : 
+                    current.up().focus().children_.size();
+                for (int i = 0; i < 3 && current_idx < parent_child_count - 1; ++i) {
                     current = current.right();
                     operations++;
                 }
@@ -197,14 +202,23 @@ static void BM_NavigateUITree(benchmark::State& state) {
                     break;
                     
                 case 2:  // Next sibling
-                    if (current.index() < current.parent_children_count() - 1) {
-                        current = current.right();
+                    {
+                        auto idx = current.breadcrumbs().empty() ? 0 : current.breadcrumbs().back().idx;
+                        auto count = current.breadcrumbs().empty() ?
+                            current.focus().children_.size() :
+                            current.up().focus().children_.size();
+                        if (idx < count - 1) {
+                            current = current.right();
+                        }
                     }
                     break;
                     
                 case 3:  // Previous sibling
-                    if (current.index() > 0) {
-                        current = current.left();
+                    {
+                        auto idx = current.breadcrumbs().empty() ? 0 : current.breadcrumbs().back().idx;
+                        if (idx > 0) {
+                            current = current.left();
+                        }
                     }
                     break;
             }
@@ -330,9 +344,15 @@ static void BM_OrgChartRestructure(benchmark::State& state) {
             manager = manager.remove_child(0);
             
             // Navigate to sibling manager
-            if (manager.index() < manager.parent_children_count() - 1) {
-                auto sibling = manager.right();
-                sibling = sibling.insert_child(report);
+            {
+                auto idx = manager.breadcrumbs().empty() ? 0 : manager.breadcrumbs().back().idx;
+                auto count = manager.breadcrumbs().empty() ?
+                    manager.focus().children_.size() :
+                    manager.up().focus().children_.size();
+                if (idx < count - 1) {
+                    auto sibling = manager.right();
+                    sibling = sibling.insert_child(report);
+                }
             }
         }
         

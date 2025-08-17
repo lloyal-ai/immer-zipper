@@ -115,7 +115,7 @@ private:
         
         // Find modified nodes (nodes with same ID but different content)
         // This requires traits support for node identity
-        if constexpr (traits_type::supports_identity) {
+        if constexpr (traits_type::supports_pointer_identity) {
             immer::map<std::string, handle> old_by_id;
             immer::map<std::string, handle> new_by_id;
             

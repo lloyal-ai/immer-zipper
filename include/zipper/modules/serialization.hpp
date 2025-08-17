@@ -52,7 +52,7 @@ public:
     using NodeId = uint64_t;
     
 private:
-    Zipper zipper_;
+    std::optional<Zipper> zipper_;
     std::string session_id_;
     
     // CRITICAL: Node deduplication with collision handling (multimap)
@@ -83,13 +83,24 @@ private:
         // Context is intentionally ephemeral
     };
     
+    // Cereal serialization support for nested structs
+    template<class Archive>
+    friend void serialize(Archive& ar, SerializedNode& n) {
+        ar(n.storage_id, n.original_node_uid, n.structural_hash, n.child_ids);
+    }
+    
+    template<class Archive>
+    friend void serialize(Archive& ar, SerializedCrumb& c) {
+        ar(c.parent_id, c.child_index);
+    }
+    
 public:
     PersistentZipper(const Zipper& z, const std::string& sid)
         : zipper_(z), session_id_(sid) {}
     
     PersistentZipper() = default;  // For load()
     
-    const Zipper& get_zipper() const { return zipper_; }
+    const Zipper& get_zipper() const { return zipper_.value(); }
     const std::string& session_id() const { return session_id_; }
     
     // Two-phase serialization with deduplication
@@ -135,8 +146,8 @@ public:
         archive(header.schema_version, header.node_schema, header.hash_algorithm);
         
         // Intern all nodes starting from root
-        NodeId root_id = intern_node(zipper_.root());
-        NodeId focus_id = intern_node(zipper_.focus_handle());
+        NodeId root_id = intern_node(zipper_.value().root());
+        NodeId focus_id = intern_node(zipper_.value().focus_handle());
         
         // Serialize node table
         std::vector<SerializedNode> nodes;
@@ -186,7 +197,7 @@ public:
         
         // Serialize zipper state
         std::vector<SerializedCrumb> crumbs;
-        for (const auto& crumb : zipper_.breadcrumbs()) {
+        for (const auto& crumb : zipper_.value().breadcrumbs()) {
             const auto& parent_node = zipper::HandleAccess<node_type>::deref(crumb.parent);
             size_t parent_hash = traits::get_structural_hash(parent_node);
             
@@ -253,9 +264,14 @@ public:
             } else {
                 // Default: reconstruct minimal node
                 // User must specialize NodeTraits::deserialize_node for their node type
-                if constexpr (traits::has_id && !sn.original_node_uid.empty()) {
-                    // Try to set ID if node supports it
-                    node = traits::make_node_with_id(sn.original_node_uid);
+                if constexpr (traits::has_id) {
+                    if (!sn.original_node_uid.empty()) {
+                        // Try to set ID if node supports it
+                        node = traits::make_node_with_id(sn.original_node_uid);
+                    } else {
+                        // Create default node
+                        node = node_type{};
+                    }
                 } else {
                     // Create default node
                     node = node_type{};

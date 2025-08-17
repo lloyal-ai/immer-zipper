@@ -96,6 +96,16 @@ struct zipper::NodeTraits<TestNode> {
     }
 };
 
+// Hash function for TestNode (required by immer for deduplication)
+namespace std {
+    template<>
+    struct hash<TestNode> {
+        size_t operator()(const TestNode& n) const {
+            return zipper::NodeTraits<TestNode>::get_structural_hash(n);
+        }
+    };
+}
+
 // Helper function to create test trees
 immer::box<TestNode> make_test_tree() {
     auto leaf1 = zipper::NodeModel<TestNode>::make(TestNode{"leaf1", 10, {}, {}});
