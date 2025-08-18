@@ -137,6 +137,11 @@ if(ZIPPER_BUILD_TESTS)
     target_link_libraries(test_immer_zipper_facade PRIVATE immer-zipper)
     add_test(NAME immer_zipper_facade COMMAND test_immer_zipper_facade)
     
+    # Batch helpers performance patterns test
+    add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
+    target_link_libraries(test_batch_helpers PRIVATE immer-zipper)
+    add_test(NAME batch_helpers COMMAND test_batch_helpers)
+    
     # API Contract Test - verifies exact API surface
     add_executable(test_api_contract tests/api_contract_test.cpp)
     target_link_libraries(test_api_contract PRIVATE immer-zipper)

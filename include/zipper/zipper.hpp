@@ -38,6 +38,10 @@
 // This provides a single handle with all functionality in one object
 #include "facade/immer_zipper.hpp"
 
+// Performance helpers for batch operations and value-mode blocks
+// Use these for tight loops and performance-critical code
+#include "facade/batch_helpers.hpp"
+
 namespace zipper {
 
 // Version information
