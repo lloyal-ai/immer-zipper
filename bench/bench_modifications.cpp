@@ -18,6 +18,13 @@ struct ModNode {
     ModNode with_children(immer::vector<immer::box<ModNode>> ch) const {
         return ModNode{id, value, std::move(ch)};
     }
+    
+    bool operator==(const ModNode& other) const {
+        return id == other.id && value == other.value && children_ == other.children_;
+    }
+    bool operator!=(const ModNode& other) const {
+        return !(*this == other);
+    }
 };
 
 template<>

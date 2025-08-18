@@ -587,15 +587,15 @@ private:
     template<class Op>
     ImmerZipper apply_checked_(Op&& op) const {
         ImmerZipper result{*this};
-        Z old_z, new_z;
         
         {
             std::lock_guard<std::mutex> lock(result.state_->state_mutex);
             
             // Get current state
-            old_z = result.state_->atomic->read().value;
+            Z old_z = result.state_->atomic->read().value;
             
             // Apply operation
+            Z new_z = old_z;  // Initialize with old state
             result.state_->atomic->update([&](Z z) {
                 new_z = std::invoke(op, std::move(z));
                 return new_z;
@@ -626,10 +626,13 @@ private:
     template<class Op>
     ImmerZipper apply_(Op&& op) const {
         ImmerZipper result{*this};
-        Z new_z;
         
         {
             std::lock_guard<std::mutex> lock(result.state_->state_mutex);
+            
+            // Get current state to initialize new_z
+            Z current_z = result.state_->atomic->read().value;
+            Z new_z = current_z;  // Initialize with current state
             
             // Apply operation
             result.state_->atomic->update([&](Z z) {

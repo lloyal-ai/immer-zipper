@@ -67,8 +67,9 @@ fi
 # Build benchmarks
 echo -e "${GREEN}Building benchmarks...${NC}"
 cd "$BUILD_DIR"
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main
+cmake -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON ..
+# Build all benchmark executables
+make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main bench_navigation bench_modifications bench_facade
 
 # Check if executable exists
 if [ ! -f "bench_main" ]; then

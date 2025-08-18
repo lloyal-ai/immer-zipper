@@ -18,6 +18,7 @@ make bench_main
 ./bench_structural    # Structural sharing analysis
 ./bench_depth        # Deep tree performance
 ./bench_complex      # Complex tree patterns
+./bench_facade       # ImmerZipper facade benchmarks
 ```
 
 ## Using the Benchmark Script
@@ -96,8 +97,22 @@ Real-world tree patterns:
 - `BM_TreeTransformation`: Tree transformations
 - `BM_ManySiblings`: Performance with many siblings
 
-### 6. Combined Suite (`bench_main.cpp`)
-All benchmarks in a single executable for comprehensive testing.
+### 6. ImmerZipper Facade (`bench_facade.cpp`)
+Tests the unified facade interface:
+- `BM_SessionCreation`: Session creation overhead
+- `BM_SessionSharing`: Copy semantics and shared state
+- `BM_ForkValue`: Immutable fork for pure computation
+- `BM_ForkSession`: Independent session creation
+- `BM_VersionTracking`: Version increment overhead
+- `BM_NoOpDetection`: Structural equality optimization
+- `BM_StructuralEquality`: Equality comparison performance
+- `BM_FocusHandle/FocusValue`: Access method comparison
+- `BM_HistoryUndo/Redo`: Time-travel performance
+- `BM_WaitForChange`: Change detection blocking
+- `BM_ConcurrentSessions`: Multiple session coordination
+
+### 7. Combined Suite (`bench_main.cpp`)
+All core benchmarks in a single executable for comprehensive testing.
 
 ## Output Formats
 

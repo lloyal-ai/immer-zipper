@@ -132,6 +132,11 @@ if(ZIPPER_BUILD_TESTS)
     target_link_libraries(test_session_semantics PRIVATE immer-zipper)
     add_test(NAME session_semantics COMMAND test_session_semantics)
     
+    # ImmerZipper Facade comprehensive test
+    add_executable(test_immer_zipper_facade tests/integration/test_immer_zipper_facade.cpp)
+    target_link_libraries(test_immer_zipper_facade PRIVATE immer-zipper)
+    add_test(NAME immer_zipper_facade COMMAND test_immer_zipper_facade)
+    
     # API Contract Test - verifies exact API surface
     add_executable(test_api_contract tests/api_contract_test.cpp)
     target_link_libraries(test_api_contract PRIVATE immer-zipper)
@@ -159,6 +164,16 @@ if(ZIPPER_BUILD_TESTS)
     add_executable(test_complex_trees tests/performance/test_complex_trees.cpp)
     target_link_libraries(test_complex_trees PRIVATE immer-zipper)
     add_test(NAME complex_trees COMMAND test_complex_trees)
+    
+    # Benchmark smoke test (only if benchmarks are built)
+    if(ZIPPER_BUILD_BENCHMARKS)
+        add_executable(test_benchmark_smoke tests/integration/test_benchmark_smoke.cpp)
+        target_link_libraries(test_benchmark_smoke PRIVATE immer-zipper)
+        target_compile_features(test_benchmark_smoke PRIVATE cxx_std_17)  # For std::filesystem
+        add_test(NAME benchmark_smoke 
+                 COMMAND test_benchmark_smoke
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
 endif()
 
 # ============================================================================
@@ -201,6 +216,10 @@ if(ZIPPER_BUILD_BENCHMARKS)
     # Main benchmark suite
     add_executable(bench_main bench/bench_main.cpp)
     target_link_libraries(bench_main PRIVATE immer-zipper benchmark::benchmark)
+    
+    # Facade benchmark suite
+    add_executable(bench_facade bench/bench_facade.cpp)
+    target_link_libraries(bench_facade PRIVATE immer-zipper benchmark::benchmark)
 endif()
 
 # ============================================================================
