@@ -27,7 +27,6 @@
 #include <chrono>
 #include <variant>
 #include <mutex>
-#include <thread>
 #include <memory>
 #include <atomic>
 #include <condition_variable>
@@ -52,42 +51,8 @@ static_assert(ZIPPER_MEMORY_THREADSAFE,
     "ImmerZipper requires thread-safe memory policy. "
     "Set ZIPPER_MEMORY_THREADSAFE=1 or use a thread-safe memory policy.");
 
-// RAII Subscription handle for async operations
-template<typename T>
-class SubscriptionHandle {
-public:
-    using callback_type = std::function<void(const T&)>;
-    
-private:
-    std::shared_ptr<std::atomic<bool>> running_;
-    std::thread worker_;
-    
-public:
-    SubscriptionHandle(std::shared_ptr<std::atomic<bool>> running, std::thread&& worker)
-        : running_(std::move(running)), worker_(std::move(worker)) {}
-    
-    ~SubscriptionHandle() {
-        stop();
-    }
-    
-    // Move-only
-    SubscriptionHandle(const SubscriptionHandle&) = delete;
-    SubscriptionHandle& operator=(const SubscriptionHandle&) = delete;
-    SubscriptionHandle(SubscriptionHandle&&) = default;
-    SubscriptionHandle& operator=(SubscriptionHandle&&) = default;
-    
-    void stop() {
-        if (running_ && running_->exchange(false)) {
-            if (worker_.joinable()) {
-                worker_.join();
-            }
-        }
-    }
-    
-    bool is_running() const {
-        return running_ && running_->load();
-    }
-};
+// Note: Subscription/observability is handled by RPP reactive layer
+// ImmerZipper provides version() and wait_for_change() for integration
 
 // Facade over existing building blocks
 // Z defaults to Zipper with default state and traits
@@ -122,7 +87,7 @@ private:
         // Version counter for change detection
         mutable std::atomic<uint64_t> version{0};
         
-        // Change notification
+        // Change notification for wait_for_change()
         mutable std::condition_variable state_changed;
         
         // Constructor
@@ -596,32 +561,26 @@ public:
         return state_->version.load();
     }
     
-    // Subscribe to changes with automatic notification
-    SubscriptionHandle<Z> subscribe(std::function<void(const Z&)> callback) const {
-        auto running = std::make_shared<std::atomic<bool>>(true);
-        auto current_version = version();
-        
-        std::thread worker([this, callback, running, current_version]() mutable {
-            while (running->load()) {
-                // Wait for changes with timeout to allow checking running flag
-                auto result = wait_for_change(current_version, std::chrono::milliseconds(100));
-                if (result && running->load()) {
-                    callback(*result);
-                    current_version = version();
-                }
-            }
-        });
-        
-        return SubscriptionHandle<Z>{running, std::move(worker)};
-    }
+    // Note: subscribe() removed - use RPP reactive layer for subscriptions
+    // ImmerZipper provides version() for polling and wait_for_change() for blocking
     
 private:
     // Helper to check if two zippers are effectively the same
     bool is_same_state(const Z& z1, const Z& z2) const {
-        // Check if they point to the same focus and have same depth
-        // This avoids history spam from no-op operations
-        return z1.focus_handle() == z2.focus_handle() && 
-               z1.depth() == z2.depth();
+        // Fast path: same handle and depth
+        if (z1.focus_handle() == z2.focus_handle() && 
+            z1.depth() == z2.depth()) {
+            return true;
+        }
+        
+        // Structural equality check if available
+        if constexpr (NodeTraits<node_type>::has_structural_equality) {
+            return z1.depth() == z2.depth() &&
+                   NodeTraits<node_type>::structurally_equal(
+                       z1.focus(), z2.focus());
+        }
+        
+        return false;
     }
     
     // Apply with no-op filtering to avoid history spam
@@ -663,6 +622,7 @@ private:
     // One-step atomic transform that keeps branch head in sync and updates history
     // Template for performance (avoids std::function overhead)
     // IMPORTANT: Op must be pure w.r.t. the facade (no reentrant facade calls)
+    // WARNING: Calling any facade method from within Op will cause deadlock!
     template<class Op>
     ImmerZipper apply_(Op&& op) const {
         ImmerZipper result{*this};
@@ -690,9 +650,13 @@ private:
     }
 };
 
-// Type alias for convenience
+// Type aliases for convenience
 template<typename Node>
 using IZ = ImmerZipper<Node>;
+
+// Session alias emphasizes shared mutable session semantics
+template<typename Node>
+using IZSession = ImmerZipper<Node>;
 
 // Static assertion to ensure thread-safe memory policy
 static_assert(ZIPPER_MEMORY_THREADSAFE,

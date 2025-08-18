@@ -89,6 +89,16 @@ concept DoesNotHaveInvalidMethods = requires(Z z) {
     requires !requires { z.is_leaf(); };  // No is_leaf() method
 };
 
+// CRITICAL: Verify removed subscription methods don't exist
+template<typename Z>
+concept DoesNotHaveRemovedSubscriptionMethods = requires(Z z) {
+    // These subscription methods were REMOVED and must NOT exist
+    requires !requires { z.subscribe([](auto){}); };  // No subscribe() method
+    requires !requires { z.wait_for_change(0, std::chrono::seconds(1)); };  // No wait_for_change()
+    requires !requires { z.add_listener([](auto){}); };  // No add_listener()
+    requires !requires { z.remove_listener(0); };  // No remove_listener()
+};
+
 // Complete Zipper API
 template<typename Z>
 concept CompleteZipperAPI = 
@@ -96,7 +106,8 @@ concept CompleteZipperAPI =
     HasAccessorMethods<Z> &&
     HasModificationMethods<Z> &&
     HasStateMethods<Z> &&
-    DoesNotHaveInvalidMethods<Z>;
+    DoesNotHaveInvalidMethods<Z> &&
+    DoesNotHaveRemovedSubscriptionMethods<Z>;
 
 // ============================================================================
 // History API Contract
@@ -143,6 +154,8 @@ static_assert(HasStateMethods<TestZipper>,
     "Zipper missing state methods");
 static_assert(DoesNotHaveInvalidMethods<TestZipper>, 
     "Zipper has methods that should not exist");
+static_assert(DoesNotHaveRemovedSubscriptionMethods<TestZipper>,
+    "Zipper must not have removed subscription methods");
 
 // History API
 using TestHistory = zipper::History<int>;

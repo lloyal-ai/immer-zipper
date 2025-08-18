@@ -26,10 +26,12 @@ int main() {
     // Test fixed methods
     bool can_go_down = session.can_down();  // Should use focus_handle
     
-    // Test subscribe
-    auto subscription = session.subscribe([](const auto& z) {
-        // Callback for changes
+    // Test version tracking instead of subscribe
+    auto v1 = session.version();
+    session = session.modify_focus([](const Node& n) {
+        return Node{n.value + 1, n.children_};
     });
+    auto v2 = session.version();
     
     // Test no-op filtering on modifications
     session = session.modify_focus([](const Node& n) {

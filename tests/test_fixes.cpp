@@ -42,39 +42,6 @@ TEST(FixesTest, CanDownUsesFocusHandle) {
     EXPECT_FALSE(session.can_down());  // child has no children
 }
 
-TEST(FixesTest, SubscribeReceivesChanges) {
-    auto root = zipper::NodeModel<TestNode>::make(TestNode{"root", {}});
-    auto session = IZ::from_root(root);
-    
-    std::atomic<int> callback_count{0};
-    std::atomic<bool> received_change{false};
-    
-    // Subscribe to changes
-    auto subscription = session.subscribe([&](const auto& z) {
-        callback_count++;
-        if (z.focus().value == "modified") {
-            received_change = true;
-        }
-    });
-    
-    // Make a change in another thread
-    std::thread modifier([session]() mutable {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        session = session.modify_focus([](const TestNode& n) {
-            return TestNode{"modified", n.children_};
-        });
-    });
-    
-    // Wait for callback
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    
-    EXPECT_TRUE(received_change.load());
-    EXPECT_GT(callback_count.load(), 0);
-    
-    modifier.join();
-    // subscription destructor will stop the worker thread
-}
-
 TEST(FixesTest, ModifyFocusNoOpDoesntUpdateHistory) {
     auto root = zipper::NodeModel<TestNode>::make(TestNode{"root", {}});
     auto session = IZ::from_root(root);
