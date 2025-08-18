@@ -127,6 +127,11 @@ if(ZIPPER_BUILD_TESTS)
     target_link_libraries(test_integration_comprehensive PRIVATE immer-zipper)
     add_test(NAME integration_comprehensive COMMAND test_integration_comprehensive)
     
+    # Session semantics test - verifies shared session handle behavior
+    add_executable(test_session_semantics tests/integration/test_session_semantics.cpp)
+    target_link_libraries(test_session_semantics PRIVATE immer-zipper)
+    add_test(NAME session_semantics COMMAND test_session_semantics)
+    
     # API Contract Test - verifies exact API surface
     add_executable(test_api_contract tests/api_contract_test.cpp)
     target_link_libraries(test_api_contract PRIVATE immer-zipper)
@@ -163,6 +168,9 @@ endif()
 if(ZIPPER_BUILD_EXAMPLES)
     add_executable(minimal_example examples/minimal.cpp)
     target_link_libraries(minimal_example PRIVATE immer-zipper)
+    
+    add_executable(facade_example examples/facade_example.cpp)
+    target_link_libraries(facade_example PRIVATE immer-zipper)
 endif()
 
 # ============================================================================

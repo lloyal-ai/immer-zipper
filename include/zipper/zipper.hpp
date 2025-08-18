@@ -34,6 +34,10 @@
 // Need to include variant for std::monostate
 #include <variant>
 
+// Unified facade for simplified usage
+// This provides a single handle with all functionality in one object
+#include "facade/immer_zipper.hpp"
+
 namespace zipper {
 
 // Version information
@@ -44,5 +48,10 @@ constexpr const char* description() {
 
 // All types are already in the zipper namespace from the includes above
 // No need for aliases - just use them directly!
+//
+// For simplified usage with a single unified handle, use:
+//   zipper::ImmerZipper<YourNodeType>
+// or the convenience alias:
+//   zipper::IZ<YourNodeType>
 
 } // namespace zipper

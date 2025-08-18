@@ -74,6 +74,7 @@ public:
     // State information
     std::size_t size() const { return states_.size(); }
     std::size_t index() const { return index_; }
+    std::size_t capacity() const { return max_; }
     bool empty() const { return states_.empty(); }
     
     // Jump to specific point in history

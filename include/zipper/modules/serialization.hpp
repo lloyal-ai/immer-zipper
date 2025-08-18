@@ -261,18 +261,9 @@ public:
             } else {
                 // Default: reconstruct minimal node
                 // User must specialize NodeTraits::deserialize_node for their node type
-                if constexpr (traits::has_id) {
-                    if (!sn.original_node_uid.empty()) {
-                        // Try to set ID if node supports it
-                        node = traits::make_node_with_id(sn.original_node_uid);
-                    } else {
-                        // Create default node
-                        node = node_type{};
-                    }
-                } else {
-                    // Create default node
-                    node = node_type{};
-                }
+                // Create default node - we can't reconstruct with specific ID
+                // The ID will be used for matching during reconstruction
+                node = node_type{};
             }
             
             // Create empty children vector for now
