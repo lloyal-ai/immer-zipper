@@ -7,7 +7,7 @@ Let's build your first program using immer-zipper in 5 minutes!
 ### Step 1: Define Your Tree Node
 
 ```cpp
-#include <zipper/core/zipper.hpp>
+#include <zipper/zipper.hpp>
 #include <iostream>
 
 // A simple tree node representing a file system
@@ -26,8 +26,9 @@ struct FileNode {
 };
 
 // Tell zipper how to handle your node type
+namespace zipper {
 template<>
-struct zipper::NodeModel<FileNode> {
+struct NodeModel<FileNode> {
     using handle = immer::box<FileNode>;
     using children_type = immer::vector<handle>;
     
@@ -35,6 +36,7 @@ struct zipper::NodeModel<FileNode> {
         return immer::box<FileNode>(std::move(node));
     }
 };
+}
 ```
 
 ### Step 2: Create a Tree
@@ -68,24 +70,24 @@ int main() {
 ### Step 3: Navigate the Tree
 
 ```cpp
-    // Create a zipper starting at root
-    auto zipper = zipper::make_zipper(root);
+    // Create a session starting at root
+    auto session = zipper::ImmerZipper<FileNode>::from_root(root);
     
     // Navigate to documents folder
-    auto at_documents = zipper.down(0);  // Focus on first child (documents)
+    session = session.down(0);  // Focus on first child (documents)
     
     // Check current focus
     std::cout << "Current folder: " 
-              << at_documents.focus().name << std::endl;  // "documents"
+              << session.focus_value().name << std::endl;  // "documents"
     
     // Navigate to a file
-    auto at_report = at_documents.down(0);  // Focus on report.pdf
+    session = session.down(0);  // Focus on report.pdf
     std::cout << "Current file: " 
-              << at_report.focus().name << std::endl;   // "report.pdf"
+              << session.focus_value().name << std::endl;   // "report.pdf"
     
     // Go back up
-    auto back_to_docs = at_report.up();
-    assert(back_to_docs.focus().name == "documents");
+    session = session.up();
+    assert(session.focus_value().name == "documents");
 ```
 
 ### Step 4: Modify the Tree
@@ -93,21 +95,24 @@ int main() {
 ```cpp
     // Add a new file to documents
     auto new_file = make_file("presentation.pptx");
-    auto with_new_file = at_documents.insert_child(new_file);
+    session = session.insert_child(new_file);
     
-    // The original is unchanged!
-    assert(at_documents.focus().children().size() == 2);  // Still 2 files
-    assert(with_new_file.focus().children().size() == 3); // Now 3 files
+    // Check the updated tree
+    assert(session.focus_value().children().size() == 3); // Now 3 files
     
-    // Modify a node
-    auto renamed = at_report.modify_focus([](auto node) {
+    // Navigate to report and modify it
+    session = session.down(0).modify_focus([](auto node) {
         node.name = "annual_report.pdf";
         return node;
     });
     
     // Navigate up to see changes reflected in parent
-    auto updated_root = renamed.up().up();
+    session = session.up().up();
     // The path from modified node to root is rebuilt automatically!
+    
+    // For isolation, use fork methods:
+    auto isolated_value = session.fork_value();  // Get immutable value
+    auto isolated_session = session.fork_session();  // Get independent session
 ```
 
 ### Step 5: Complete Example
@@ -115,7 +120,7 @@ int main() {
 Here's the complete working program:
 
 ```cpp
-#include <zipper/core/zipper.hpp>
+#include <zipper/zipper.hpp>
 #include <iostream>
 #include <cassert>
 
@@ -172,9 +177,9 @@ int main() {
     std::cout << "Original tree:\n";
     print_tree(root.get());
     
-    // Navigate and modify
-    auto zipper = zipper::make_zipper(root);
-    auto modified = zipper
+    // Create session and modify
+    auto session = zipper::ImmerZipper<FileNode>::from_root(root);
+    session = session
         .down(0)                              // Go to documents
         .insert_child(make_file("todo.txt")) // Add a file
         .up()                                 // Back to home
@@ -182,11 +187,18 @@ int main() {
         .insert_child(make_file("photo3.jpg")); // Add another photo
     
     std::cout << "\nModified tree:\n";
-    print_tree(modified.root().get());
+    print_tree(session.root().get());
     
-    // Original unchanged
+    // Original unchanged (we didn't modify root)
     std::cout << "\nOriginal still unchanged:\n";
     print_tree(root.get());
+    
+    // Use batch helpers for better performance in loops
+    session = zipper::value_mode(session, [](auto z) {
+        return z.down(0)
+                .modify_focus([](auto n) { n.name += "_batch"; return n; })
+                .up();
+    });
     
     return 0;
 }
@@ -194,10 +206,12 @@ int main() {
 
 ## Key Concepts Demonstrated
 
-1. **Immutability**: Every operation returns a new zipper, original unchanged
+1. **Session Semantics**: ImmerZipper is a shared mutable session handle
 2. **Auto-commit**: Modifications automatically update the path to root
 3. **Structural Sharing**: Modified tree shares most structure with original
-4. **Navigation Context**: Zipper maintains position and can move up/down/left/right
+4. **Navigation Context**: Session maintains position and can move up/down/left/right
+5. **Fork Methods**: Use `fork_value()` or `fork_session()` for isolation
+6. **Batch Helpers**: Use `value_mode()` for 3x performance in tight loops
 
 ## What's Next?
 
@@ -222,12 +236,13 @@ Check out more complete examples in the [examples directory](https://github.com/
 ### Finding a Node
 ```cpp
 // Navigate to find a specific node
-auto find_node(auto zipper, const std::string& name) {
-    if (zipper.focus().name == name) return zipper;
+template<typename Session>
+std::optional<Session> find_node(Session session, const std::string& name) {
+    if (session.focus_value().name == name) return session;
     
-    auto& children = zipper.focus().children();
+    auto& children = session.focus_value().children();
     for (size_t i = 0; i < children.size(); ++i) {
-        auto found = find_node(zipper.down(i), name);
+        auto found = find_node(session.down(i), name);
         if (found) return found;
     }
     return std::nullopt;
@@ -252,14 +267,15 @@ std::vector<std::string> collect_files(const FileNode& node) {
 
 ### Transforming a Subtree
 ```cpp
-// Convert all file names to uppercase
-auto uppercase_files = zipper.modify_focus([](auto node) {
-    if (!node.is_directory) {
-        std::transform(node.name.begin(), node.name.end(), 
-                      node.name.begin(), ::toupper);
+// Convert all file names to uppercase using batch helpers
+auto uppercase_files = zipper::batch_modify(session,
+    [](auto& node) {
+        if (!node.is_directory) {
+            std::transform(node.name.begin(), node.name.end(), 
+                          node.name.begin(), ::toupper);
+        }
     }
-    return node;
-});
+);
 ```
 
 Ready to dive deeper? Continue to [Core Concepts](concepts.md)!

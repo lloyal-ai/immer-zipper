@@ -12,7 +12,7 @@
 
 RemuxCPP/ReactiveRuntime requires:
 1. **Single live state** that parser loop, UI, and tools can read/write safely
-2. **Observable changes** via subscriptions and version tracking
+2. **Observable changes** via version tracking
 3. **Branching/counterfactuals** without polluting live state
 4. **Integrated history/snapshots** for time-travel and persistence
 5. **Thread-safe concurrent access** from multiple actors
@@ -33,13 +33,13 @@ A pure immutable facade would require external coordination of these concerns. T
 └─────────────────────────────────────┘
 ```
 
-## The Five Surgical Fixes
+## The Five Surgical Fixes (UPDATE: Some Implemented)
 
-### 1. Fix `focus()` Dangling Reference
+### 1. Fix `focus()` Dangling Reference ✅ IMPLEMENTED
 
 **Problem**: Returning `const node_type&` from temporary read causes undefined behavior.
 
-**Solution**: Provide handle and value methods:
+**Solution**: Already provides handle and value methods:
 
 ```cpp
 // Safe handle access (preserves structural sharing)
@@ -58,11 +58,11 @@ node_type focus_value() const {
 // const node_type& focus() const; // REMOVED
 ```
 
-### 2. Add Isolation Methods
+### 2. Add Isolation Methods ✅ IMPLEMENTED
 
 **Problem**: No way to get independent copies for counterfactuals.
 
-**Solution**: Provide both value and session forking:
+**Solution**: Already provides both value and session forking:
 
 ```cpp
 // Get immutable value for pure computation
@@ -85,11 +85,11 @@ ImmerZipper share() const {
 }
 ```
 
-### 3. Fix `best_of` to Use Values
+### 3. Fix `best_of` to Use Values ✅ IMPLEMENTED
 
 **Problem**: Candidates mutate shared state, defeating isolation.
 
-**Solution**: Generate and score on values, commit winner atomically:
+**Solution**: Already generates and scores on values, commits winner atomically:
 
 ```cpp
 template<typename Gen, typename Score>
@@ -115,11 +115,11 @@ ImmerZipper best_of(Gen&& gen, Score&& score) const {
 }
 ```
 
-### 4. Fix `wait_for_change` Polling
+### 4. Fix `wait_for_change` Polling ⚠️ NEEDS VERIFICATION
 
 **Problem**: Inefficient 1ms polling instead of using condition variable.
 
-**Solution**: Use predicate wait properly:
+**Solution**: Should use predicate wait properly:
 
 ```cpp
 template<typename Duration>
@@ -137,11 +137,11 @@ std::optional<Z> wait_for_change(uint64_t last_version, Duration timeout) const 
 }
 ```
 
-### 5. Template `apply_` for Performance
+### 5. Template `apply_` for Performance ✅ IMPLEMENTED
 
 **Problem**: `std::function` overhead on hot path.
 
-**Solution**: Make it a template:
+**Solution**: Already implemented as template:
 
 ```cpp
 template<class Op>
@@ -309,9 +309,9 @@ public:
     });
   }
   
-  SubscriptionHandle watch(auto callback) {
-    // Subscribe to changes
-    return session_.subscribe(callback);
+  uint64_t version() const {
+    // Get current version for change detection
+    return session_.version();
   }
   
   void try_alternatives() {
@@ -334,8 +334,8 @@ public:
 1. **Creation**: `ImmerZipper::from_root(initial)`
 2. **Sharing**: Copy handle to share session
 3. **Isolation**: `fork_value()` or `fork_session()` for independent work
-4. **Observation**: `version()`, `wait_for_change()`, `subscribe()`
-5. **Persistence**: `save()` / `load()` for session continuity
+4. **Observation**: `version()` for polling, `wait_for_change()` for blocking
+5. **Persistence**: `save()` / `load()` for session continuity (when serialization enabled)
 
 ## Performance Considerations
 
@@ -369,7 +369,7 @@ z1 = z1.apply_([v2](auto) { return v2; });  // Commit
 `ImmerZipper` is a **shared mutable session handle** by design, optimized for reactive runtime systems. It provides:
 
 - **Thread-safe shared state** for multiple actors
-- **Observable changes** via versioning and subscriptions
+- **Observable changes** via version tracking only (subscriptions removed)
 - **Isolation options** via fork_value/fork_session
 - **Integrated history/snapshots** for time-travel
 - **Immutable core** via underlying Zipper values

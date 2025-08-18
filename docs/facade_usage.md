@@ -358,19 +358,24 @@ for (int i = 0; i < 4; ++i) {
 for (auto& t : workers) { t.join(); }
 ```
 
-### 9. Advanced Operations
+### 9. Version Tracking & Change Detection
 
-Direct access when needed:
+Since subscriptions have been removed, use version tracking:
 
 ```cpp
-// Get underlying zipper
-auto current_zipper = z.current();
-
 // Get version for change detection
 auto version = z.version();
 
-// Wait for changes
+// Poll for changes
+if (z.version() != version) {
+    // State has changed
+}
+
+// Wait for changes (blocking)
 auto changed = z.wait_for_change(version, std::chrono::seconds(5));
+if (changed) {
+    // Process new state
+}
 
 // Custom atomic operations
 auto result = z.update([](auto zipper) {
@@ -379,9 +384,36 @@ auto result = z.update([](auto zipper) {
 });
 ```
 
-## Architecture
+### 10. Integration with RPP (Reactive Extensions)
 
-The facade implements a **shared mutable session** pattern:
+For reactive patterns, integrate with RPP at the application layer:
+
+```cpp
+// Create version observable
+auto version$ = rpp::source::interval(10ms, scheduler)
+    | rpp::ops::map([&]() { return z.version(); })
+    | rpp::ops::distinct_until_changed();
+
+// React to changes
+version$ | rpp::ops::subscribe([&](uint64_t v) {
+    auto state = z.fork_value();
+    processStateChange(state);
+});
+
+// Or use polling in your update loop
+void update() {
+    static uint64_t last_version = 0;
+    uint64_t current = z.version();
+    if (current != last_version) {
+        processChange(z.fork_value());
+        last_version = current;
+    }
+}
+```
+
+## Architecture (Updated: No Subscriptions)
+
+The facade implements a **shared mutable session** pattern without built-in subscriptions:
 
 ```cpp
 struct SharedState {
@@ -392,7 +424,7 @@ struct SharedState {
     std::string current_branch;                   // Current branch
     std::mutex state_mutex;                       // Single mutex for all ops
     std::atomic<uint64_t> version;                // Version tracking
-    std::condition_variable state_changed;        // Change notifications
+    std::condition_variable state_changed;        // For wait_for_change() only
 };
 
 std::shared_ptr<SharedState> state_;  // SHARED between ALL copies!
@@ -477,14 +509,17 @@ The `ImmerZipper` facade is a **shared mutable session handle** designed for rea
 
 ✅ **Shared live state** for multiple actors  
 ✅ **Thread-safe** by default  
-✅ **Observable changes** via versioning  
+✅ **Version tracking** for change detection (no built-in subscriptions)  
 ✅ **Fork methods** for isolation when needed  
 ✅ **All patterns integrated** (history, snapshots, branching)  
+✅ **Batch helpers** for 3x performance in tight loops  
 ✅ **Production-ready** for RemuxCPP/ReactiveRuntime  
 
 **Remember**: 
 - Copies share state (use `fork_session()` for independence)
 - Modifications affect all handles (use `fork_value()` for pure computation)
+- No built-in subscriptions - use version tracking or integrate with RPP
+- Batch helpers provide 3x speedup in tight loops
 - This is the intended design for reactive systems
 
-For RemuxCPP and similar reactive applications that need a single shared parse state with comprehensive functionality, the facade's session semantics are exactly what you want.
+For RemuxCPP and similar reactive applications that need a single shared parse state with comprehensive functionality, the facade's session semantics combined with external reactive libraries (like RPP) provide the complete solution.

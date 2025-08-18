@@ -1,61 +1,44 @@
-# Zipper Class Reference
+# ImmerZipper API Reference
 
 ## Synopsis
 
 ```cpp
-template<ZipperNode Node, 
-         typename State = std::monostate,
-         typename Traits = NodeTraits<Node>,
-         typename Context = std::monostate>
-class Zipper;
+namespace zipper {
+template<typename Node>
+class ImmerZipper;
+}
 ```
 
-The core zipper class for functional tree navigation and manipulation.
-
-## Template Parameters
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `Node` | Tree node type, must satisfy `ZipperNode` concept | - |
-| `State` | User-defined state carried with zipper | `std::monostate` |
-| `Traits` | Node traits for customization | `NodeTraits<Node>` |
-| `Context` | Navigation context type | `std::monostate` |
-
-## Member Types
-
-```cpp
-using node_type = Node;
-using handle = typename NodeModel<Node>::handle;
-using children_type = typename NodeModel<Node>::children_type;
-using state_type = State;
-using traits_type = Traits;
-using breadcrumb = Breadcrumb<Node, Context>;
-```
+The `ImmerZipper` facade provides a unified interface for tree navigation and manipulation with integrated patterns.
 
 ## Construction
 
 ```cpp
-// Default constructor - creates empty zipper
-Zipper();
+// Create from root node
+static ImmerZipper from_root(handle root);
+static ImmerZipper from_root(handle root, size_t history_size);
 
-// Construct from root node
-explicit Zipper(handle root);
-
-// Construct with root and state
-Zipper(handle root, State state);
-
-// Internal constructor (implementation detail)
-Zipper(handle focus, immer::vector<breadcrumb> crumbs, State state);
+// Create with initial state
+static ImmerZipper from_zipper(const Zipper<Node>& z);
+static ImmerZipper from_zipper(const Zipper<Node>& z, size_t history_size);
 ```
 
-### Factory Functions
+### Example
+```cpp
+auto root = make_node(/* ... */);
+auto session = zipper::ImmerZipper<MyNode>::from_root(root);
+```
+
+## Important: Session Semantics
+
+**ImmerZipper is a shared mutable session handle**, not a pure immutable value:
 
 ```cpp
-template<typename Node>
-auto make_zipper(handle root);
+auto session1 = ImmerZipper<Node>::from_root(root);
+auto session2 = session1;  // SHARES the same underlying state!
 
-template<typename Node, typename State>
-auto make_zipper(handle root, State state);
+session2 = session2.modify_focus(transform);
+// Both session1 and session2 see the change!
 ```
 
 ## Navigation Operations
@@ -63,228 +46,226 @@ auto make_zipper(handle root, State state);
 ### Basic Movement
 
 ```cpp
-Zipper up() const noexcept;
+ImmerZipper up() const;           // Move to parent
+ImmerZipper down(size_t i = 0) const;  // Move to child
+ImmerZipper left() const;         // Move to previous sibling  
+ImmerZipper right() const;        // Move to next sibling
+ImmerZipper to_root() const;      // Jump to root position
 ```
-Move focus to parent node. Returns unchanged if at root.
+
+### Navigation Queries
 
 ```cpp
-Zipper down(size_t index = 0) const noexcept;
-```
-Move focus to child at `index`. Returns unchanged if no children or index out of bounds.
+bool can_up() const;    // Has parent?
+bool can_down() const;  // Has children?
+bool can_left() const;  // Has previous sibling?
+bool can_right() const; // Has next sibling?
 
-```cpp
-Zipper left() const noexcept;
-```
-Move focus to previous sibling. Returns unchanged if at first child.
-
-```cpp
-Zipper right() const noexcept;
-```
-Move focus to next sibling. Returns unchanged if at last child.
-
-### Example
-```cpp
-auto z = make_zipper(root);
-auto child = z.down(0);      // Focus on first child
-auto sibling = child.right(); // Move to second child
-auto parent = sibling.up();   // Back to root
+size_t depth() const;   // Distance from root
+bool is_root() const;   // At root position?
+bool is_leaf() const;   // No children?
 ```
 
 ## Modification Operations
 
-### Node Modification
+### Node Operations
 
 ```cpp
-Zipper with_focus(const Node& new_focus) const;
-```
-Replace current focus with new node. Automatically rebuilds path to root.
+// Modify current focus
+ImmerZipper modify_focus(std::function<node_type(const node_type&)> f) const;
 
-```cpp
-template<typename Fn>
-Zipper modify_focus(Fn&& f) const;
-```
-Transform current focus using function `f`. Equivalent to `with_focus(f(focus()))`.
-
-### Example
-```cpp
-auto modified = zipper.modify_focus([](auto node) {
-    node.value *= 2;
-    return node;
-});
+// Replace current focus
+ImmerZipper replace_focus(const node_type& new_focus) const;
+ImmerZipper replace_focus(handle new_handle) const;
 ```
 
 ### Child Operations
 
 ```cpp
-Zipper insert_child(const handle& child) const;
-```
-Append child to current node's children.
+// Insert operations
+ImmerZipper insert_child(handle child) const;           // Append
+ImmerZipper insert_child(size_t index, handle child) const;  // At position
 
-```cpp
-Zipper insert_child(size_t index, const handle& child) const;
-```
-Insert child at specific position.
+// Remove operations
+ImmerZipper remove_child(size_t index) const;
 
-```cpp
-Zipper remove_child(size_t index) const;
-```
-Remove child at index.
-
-```cpp
-Zipper replace_child(size_t index, const handle& child) const;
-```
-Replace child at index with new child.
-
-### Example
-```cpp
-auto with_child = zipper.insert_child(make_node(42));
-auto removed = zipper.remove_child(0);
-auto replaced = zipper.replace_child(1, new_child);
+// Replace operations  
+ImmerZipper replace_child(size_t index, handle child) const;
 ```
 
-## State Management
+## Fork Methods (Isolation)
+
+**Critical for getting independent state:**
 
 ```cpp
-Zipper with_state(State new_state) const noexcept;
-```
-Create zipper with new state. Does not trigger rebuilding.
+// Get immutable value for pure computation
+Zipper<Node> fork_value() const;
 
-```cpp
-const State& state() const noexcept;
-```
-Get current state.
+// Create independent session with own SharedState
+ImmerZipper fork_session() const;
 
-### Example
-```cpp
-struct ParserState {
-    int line_number;
-    std::string current_file;
-};
-
-auto z = make_zipper(root, ParserState{1, "main.cpp"});
-auto z2 = z.with_state(ParserState{2, "main.cpp"});
+// Document shared intent
+ImmerZipper share() const;  // Returns copy with same SharedState
 ```
 
-## Accessors
-
+### Fork Example
 ```cpp
-const Node& focus() const noexcept;
+// Pure computation on value
+auto value = session.fork_value();
+auto modified = value.down().modify_focus(transform);
+// session unchanged
+
+// Independent session
+auto isolated = session.fork_session();
+isolated = isolated.modify_focus(experiment);
+// session unchanged
 ```
-Get current focused node.
+
+## Access Methods
 
 ```cpp
-handle focus_handle() const noexcept;
+// Get focused node value (safe copy)
+node_type focus_value() const;
+
+// Get focused node handle
+handle focus_handle() const;
+
+// Get root of tree
+handle root() const;
+
+// Get current immutable zipper
+Zipper<Node> current() const;
 ```
-Get handle to current focused node.
+
+## Version Tracking
 
 ```cpp
-handle root() const noexcept;
+// Get current version number
+uint64_t version() const;
+
+// Block until version changes or timeout
+template<typename Duration>
+std::optional<Zipper<Node>> wait_for_change(
+    uint64_t last_version, 
+    Duration timeout
+) const;
 ```
-Get root of the tree. Note: Returns handle, not zipper.
+
+## History Operations
 
 ```cpp
-size_t depth() const noexcept;
+// Navigate history
+ImmerZipper undo() const;
+ImmerZipper redo() const;
+
+// Query history
+bool can_undo() const;
+bool can_redo() const;
+size_t history_size() const;
+size_t history_index() const;
+
+// Clear history
+ImmerZipper clear_history() const;
 ```
-Get depth from root (0 at root).
+
+## Snapshot Operations
 
 ```cpp
-bool is_root() const noexcept;
+// Create snapshots
+SnapshotId snapshot(const std::string& description = "") const;
+SnapshotId incremental_snapshot(const std::string& description = "") const;
+
+// Restore from snapshot
+ImmerZipper restore(SnapshotId id) const;
+
+// List snapshots
+std::vector<SnapshotMetadata> list_snapshots() const;
+
+// Compare snapshots
+std::optional<SnapshotDiff> diff_snapshots(SnapshotId a, SnapshotId b) const;
 ```
-Check if at root position.
+
+## Branch Operations
 
 ```cpp
-bool is_leaf() const noexcept;
+// Create and manage branches
+ImmerZipper create_branch(const std::string& name) const;
+ImmerZipper checkout(const std::string& branch) const;
+std::vector<std::string> list_branches() const;
+ImmerZipper delete_branch(const std::string& name) const;
+std::string current_branch() const;
 ```
-Check if current node has no children.
+
+## Batch Operations
 
 ```cpp
-const immer::vector<breadcrumb>& breadcrumbs() const noexcept;
-```
-Get navigation history (path from root).
+// Batch modifications using transients
+template<typename Fn>
+ImmerZipper batch_modify(Fn&& fn) const;
 
-## Path Information
-
-```cpp
-std::vector<size_t> index_path() const;
-```
-Get sequence of child indices from root to current position.
-
-### Example
-```cpp
-auto z = make_zipper(root).down(0).down(2).down(1);
-auto path = z.index_path();  // [0, 2, 1]
+// Modify all nodes matching predicate
+template<typename Pred, typename Fn>
+ImmerZipper modify_all(Pred&& predicate, Fn&& transform) const;
 ```
 
 ## Advanced Operations
 
-### Sibling Navigation
-
 ```cpp
-std::optional<size_t> child_index() const noexcept;
-```
-Get current child index in parent, or nullopt if at root.
+// Apply function to underlying zipper
+template<typename Op>
+ImmerZipper apply_(Op&& op) const;
 
-```cpp
-size_t sibling_count() const noexcept;
-```
-Get number of siblings (including self).
-
-### Tree Traversal
-
-```cpp
+// Update with new zipper value
 template<typename Fn>
-void traverse_subtree(Fn&& visitor) const;
+ImmerZipper update(Fn&& fn) const;
+
+// Best-of selection
+template<typename Gen, typename Score>
+ImmerZipper best_of(Gen&& generator, Score&& scorer) const;
 ```
-Visit all nodes in subtree rooted at focus.
+
+## Batch Helper Functions
+
+These are included via `#include <zipper/zipper.hpp>`:
 
 ```cpp
-template<typename Fn>
-Zipper map_subtree(Fn&& transform) const;
-```
-Transform all nodes in subtree.
+namespace zipper {
 
-## Concepts and Constraints
+// Execute operations in value space (3x faster in loops)
+template<typename T, typename Op>
+ImmerZipper<T> value_mode(const ImmerZipper<T>& session, Op&& op);
 
-### ZipperNode Concept
+// Batch multiple modifications
+template<typename T, typename... Fns>
+ImmerZipper<T> batch_modify(const ImmerZipper<T>& session, Fns&&... fns);
 
-A type satisfies `ZipperNode` if it has:
-
-```cpp
+// Navigate to path efficiently
 template<typename T>
-concept ZipperNode = requires(T t, typename NodeModel<T>::children_type children) {
-    { t.children() } -> std::convertible_to<typename NodeModel<T>::children_type>;
-    { t.with_children(children) } -> std::same_as<T>;
-};
+ImmerZipper<T> navigate_to_path(const ImmerZipper<T>& session, 
+                                const std::vector<size_t>& path);
+
+// Batch child operations
+template<typename T>
+ImmerZipper<T> batch_child_ops(const ImmerZipper<T>& session,
+                               const std::vector<ChildOp<T>>& ops);
+}
 ```
 
-### NodeModel Specialization
-
-Users must specialize `NodeModel` for their node types:
-
+### Batch Helpers Example
 ```cpp
-template<>
-struct zipper::NodeModel<MyNode> {
-    using handle = immer::box<MyNode>;  // or MyNode for value semantics
-    using children_type = immer::vector<handle>;
-    
-    static handle make(MyNode node) {
-        return immer::box<MyNode>(std::move(node));
-    }
-};
-```
+// 3x faster in tight loops
+session = zipper::value_mode(session, [](auto z) {
+    return z.down(0)
+            .modify_focus(transform1)
+            .right()
+            .modify_focus(transform2);
+});
 
-## Error Handling
-
-By default, invalid operations (like navigating out of bounds) return unchanged zipper.
-
-Configure error handling with compile flags:
-
-```cpp
-// Debug assertions
-#define ZIPPER_DEBUG_ASSERTS
-
-// Use std::expected (C++23)
-#define ZIPPER_WITH_EXPECTED
+// Multiple modifications with single rebuild
+session = zipper::batch_modify(session,
+    [](auto& n) { n.value *= 2; },
+    [](auto& n) { n.label = "modified"; }
+);
 ```
 
 ## Performance Characteristics
@@ -292,90 +273,92 @@ Configure error handling with compile flags:
 | Operation | Complexity | Notes |
 |-----------|------------|-------|
 | Navigation | O(1) | All directions |
-| Focus modification | O(depth) | Rebuilds to root |
-| Child insertion | O(1) amortized | At end |
-| Child removal | O(n) | n = children count |
-| Root access | O(1) | Returns handle |
-| Depth query | O(1) | Cached |
+| Modification | O(depth) | Rebuilds to root |
+| Fork value | O(1) | Returns reference |
+| Fork session | O(1) | New SharedState |
+| Version check | O(1) | Atomic read |
+| History ops | O(1) | Vector indexed |
+| Batch modify | O(n) amortized | Uses transients |
 
 ## Memory Management
 
-- Uses immer's structural sharing
-- ~95% memory shared between versions
-- Reference counted by default
-- Configurable memory policies
+- Uses immer's structural sharing (~95% shared)
+- SharedState is reference counted via `shared_ptr`
+- History has configurable sliding window
+- Snapshots use differential storage
 
 ## Thread Safety
 
-- Zipper itself is immutable and safe to share
-- Multiple threads can read same zipper
-- Each thread gets its own zipper for modifications
-- Use `ConcurrentZipper` for shared mutable state
+**All operations are thread-safe** through internal synchronization:
+- Single mutex protects SharedState
+- Condition variable for wait notifications
+- Version tracking via atomic counter
 
-## Example: Complete Tree Editor
+## Complete Example
 
 ```cpp
-#include <zipper/core/zipper.hpp>
-#include <zipper/core/history.hpp>
+#include <zipper/zipper.hpp>
 
-struct EditNode {
-    std::string content;
-    immer::vector<immer::box<EditNode>> children_;
+struct Node {
+    int value;
+    immer::vector<immer::box<Node>> children_;
     
     auto children() const { return children_; }
-    auto with_children(auto ch) const { 
-        return EditNode{content, ch}; 
-    }
+    Node with_children(auto ch) const { return {value, ch}; }
 };
 
-template<>
-struct zipper::NodeModel<EditNode> {
-    using handle = immer::box<EditNode>;
+namespace zipper {
+template<> struct NodeModel<Node> {
+    using handle = immer::box<Node>;
     using children_type = immer::vector<handle>;
-    
-    static handle make(EditNode n) {
-        return immer::box<EditNode>(std::move(n));
-    }
+    static handle make(Node n) { return immer::box<Node>(n); }
 };
+}
 
-class TreeEditor {
-    using Zipper = zipper::Zipper<EditNode>;
-    zipper::History<Zipper> history;
-    Zipper current;
+int main() {
+    // Create session
+    auto root = make_tree();
+    auto session = zipper::ImmerZipper<Node>::from_root(root);
     
-public:
-    void insert_child(const std::string& content) {
-        auto child = zipper::NodeModel<EditNode>::make(
-            EditNode{content, {}}
-        );
-        current = current.insert_child(child);
-        history.push(current);
-    }
+    // Navigate and modify (shared state)
+    session = session.down(0)
+                     .modify_focus([](auto n) { 
+                         n.value *= 2; 
+                         return n; 
+                     })
+                     .up();
     
-    void delete_current() {
-        if (auto idx = current.child_index()) {
-            current = current.up().remove_child(*idx);
-            history.push(current);
-        }
-    }
+    // Fork for isolation
+    auto isolated = session.fork_session();
+    isolated = isolated.modify_focus([](auto n) {
+        n.value = 999;
+        return n;
+    });
+    // session unaffected
     
-    void undo() {
-        if (auto prev = history.undo()) {
-            current = *prev;
-        }
-    }
+    // Batch operations for performance
+    session = zipper::value_mode(session, [](auto z) {
+        return z.down(0).modify_focus(transform).up();
+    });
     
-    void redo() {
-        if (auto next = history.redo()) {
-            current = *next;
-        }
+    // History
+    auto before = session;
+    session = session.modify_focus(change);
+    session = session.undo();  // Back to before
+    
+    // Snapshots
+    auto snap = session.snapshot("checkpoint");
+    session = session.modify_focus(risky_change);
+    if (failed) {
+        session = session.restore(snap);
     }
-};
+}
 ```
 
 ## See Also
 
-- [Core Concepts](../../getting-started/concepts.md) - Understanding the zipper pattern
-- [NodeTraits](traits.md) - Customizing node behavior
-- [History](history.md) - Time-travel functionality
-- [ConcurrentZipper](../modules/concurrent-zipper.md) - Thread-safe operations
+- [Facade Usage Guide](../../facade_usage.md) - Detailed usage patterns
+- [Session Handle Architecture](../../session-handle.md) - Design rationale
+- [Batch Helpers](../../batch-helpers.md) - Performance optimization
+- [Migration Guide](../../migration-guide.md) - Upgrading from core zipper
+- [Performance Benchmarks](../../PERFORMANCE.md) - Measured improvements

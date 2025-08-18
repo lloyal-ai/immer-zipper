@@ -26,7 +26,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(immer-zipper)
 
 # Link to your target
-target_link_libraries(your_target PRIVATE immer-zipper::core)
+target_link_libraries(your_target PRIVATE immer-zipper)
 ```
 
 ### Method 2: Git Submodule
@@ -38,7 +38,7 @@ git submodule update --init --recursive
 
 # In your CMakeLists.txt
 add_subdirectory(external/immer-zipper)
-target_link_libraries(your_target PRIVATE immer-zipper::core)
+target_link_libraries(your_target PRIVATE immer-zipper)
 ```
 
 ### Method 3: Header-Only Include
@@ -59,66 +59,36 @@ cp -r immer/immer your_project/include/
 
 Then include in your code:
 ```cpp
-#include <zipper/core/zipper.hpp>
+#include <zipper/zipper.hpp>  // Includes everything including batch helpers
 ```
 
-## Optional Modules
+## Included Features
 
-immer-zipper is modular. Enable additional features as needed:
+immer-zipper includes all patterns in a unified facade:
 
-### Core Module (Always Available)
+### ImmerZipper Facade
 ```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::core)
+target_link_libraries(your_target PRIVATE immer-zipper)
 ```
-Provides: Basic zipper navigation, modifications, auto-commit
 
-### Concurrency Module
-```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::concurrency)
-```
-Provides: Thread-safe `ConcurrentZipper` with lock-free operations
+**Provides everything:**
+- Basic zipper navigation and modifications with auto-commit
+- Thread-safe operations with internal synchronization
+- History management with undo/redo
+- Snapshot capabilities for differential state management
+- Batch operations via included helper functions (3x performance)
+- Branching for counterfactual exploration
+- Session semantics with fork methods for isolation
 
-### Serialization Module
-```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::serialization)
-```
-Provides: `PersistentZipper` for save/load operations
-Requires: [cereal](https://github.com/USCiLab/cereal) library
-
-### Snapshots Module
-```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::snapshots)
-```
-Provides: `SnapshotManager` for differential state management
-
-### Transients Module
-```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::transients)
-```
-Provides: `TransientZipper` for efficient batch operations
-
-### Branching Module
-```cmake
-target_link_libraries(your_target PRIVATE immer-zipper::branching)
-```
-Provides: `BranchingZipper` for counterfactual exploration
+**Note:** All features are included by default. The library is designed as a cohesive tool where all patterns work together.
 
 ## Configuration Options
 
 ### Compile-Time Flags
 
-Configure behavior through CMake or preprocessor definitions:
+The library includes all features by default. Optional flags:
 
 ```cmake
-# Enable all modules
-target_compile_definitions(your_target PRIVATE
-    ZIPPER_WITH_CONCURRENCY=1
-    ZIPPER_WITH_SERIALIZATION=1
-    ZIPPER_WITH_SNAPSHOTS=1
-    ZIPPER_WITH_TRANSIENTS=1
-    ZIPPER_WITH_BRANCHING=1
-)
-
 # Enable debug assertions
 target_compile_definitions(your_target PRIVATE ZIPPER_DEBUG_ASSERTS=1)
 
@@ -159,7 +129,7 @@ cmake .. -DZIPPER_BUILD_TESTS=ON -DZIPPER_BUILD_EXAMPLES=ON
 make
 
 # Run tests
-./test_complete
+ctest
 
 # Run examples
 ./minimal_example
@@ -202,4 +172,5 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 - Continue to [Quick Start](quick-start.md) for your first zipper program
 - Learn about [Core Concepts](concepts.md)
+- Understand [Facade Usage](../facade_usage.md) and session semantics
 - Browse [Examples](https://github.com/lloyal-ai/immer-zipper/tree/main/examples)
