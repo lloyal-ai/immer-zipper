@@ -34,13 +34,8 @@
 // Need to include variant for std::monostate
 #include <variant>
 
-// Unified facade for simplified usage
-// This provides a single handle with all functionality in one object
-#include "facade/immer_zipper.hpp"
-
-// Performance helpers for batch operations and value-mode blocks
-// Use these for tight loops and performance-critical code
-#include "facade/batch_helpers.hpp"
+// Note: For Calibrate users, use #include <calibrate/calibrate.hpp>
+// which provides CalSession - the persistent state kernel for agentic decoding
 
 namespace zipper {
 
@@ -50,12 +45,14 @@ constexpr const char* description() {
     return "immer-zipper: Complete zipper with all essential patterns"; 
 }
 
-// All types are already in the zipper namespace from the includes above
-// No need for aliases - just use them directly!
+// Core zipper types are available directly:
+//   zipper::Zipper<YourNodeType> - Core immutable zipper
+//   zipper::History<T> - Undo/redo functionality
+//   zipper::ConcurrentZipper<T> - Thread-safe wrapper
+//   zipper::SnapshotManager<T> - Snapshot management
+//   zipper::TransientZipper<T> - Batch operations
 //
-// For simplified usage with a single unified handle, use:
-//   zipper::ImmerZipper<YourNodeType>
-// or the convenience alias:
-//   zipper::IZ<YourNodeType>
+// For Calibrate integration with CalSession, use:
+//   #include <calibrate/calibrate.hpp>
 
 } // namespace zipper

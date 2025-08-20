@@ -10,7 +10,7 @@ $$
 \mathbb{E}[T] \approx T_{\text{decode}} + p_{\text{semantic-fail}}\cdot C_{\text{retry}}
 $$
 
-**Calibrate** is a **real-time agentic decoding kernel** that puts **Type-0 semantic validation in the decode loop**. It eliminates most semantic retries by testing speculative micro-candidates against a **persistent, time-traveling state**, and committing exactly one token per step—with provenance.
+**Calibrate** is a **real-time agentic decoding kernel** that puts **semantic validation in the decode loop**. It eliminates most semantic retries by testing speculative micro-candidates against a **persistent, time-traveling state**, and committing exactly one token per step—with provenance.
 
 **Result:** lower p95/p99 latency, fewer failure spirals, and **reliable on-device generation** without upsizing the model.
 

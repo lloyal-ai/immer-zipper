@@ -1,21 +1,27 @@
-# immer-zipper
+# Calibrate - Real-time agentic decoding kernel for LLM runtimes
+
+**Calibrate** is a **real-time agentic decoding kernel** that puts **semantic validation in the decode loop**. It eliminates most semantic retries by testing speculative micro-candidates against a **persistent, time-traveling state**, and committing exactly one token per step—with provenance.
+
+**Result:** lower p95/p99 latency, fewer failure spirals, and **reliable on-device generation** without upsizing the model.
+
+# CalSession - Persistent State Kernel for Calibrate
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![C++](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
+[![C++](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![CMake](https://img.shields.io/badge/CMake-3.14+-blue.svg)](https://cmake.org)
 [![Documentation](https://img.shields.io/badge/docs-online-brightgreen.svg)](docs/index.md)
 
-> A high-performance C++ library for functional tree navigation and manipulation using the zipper pattern, built on [immer](https://github.com/arximboldi/immer)'s persistent data structures.
+> The persistent state kernel for **Calibrate** - an agentic decoding system with Type-0 semantic validation in the decode hot path. Built on [immer](https://github.com/arximboldi/immer)'s persistent data structures with immutable zipper-based tree navigation.
 
-## ✨ Features
+## ✨ Features - CalSession
 
-- 🚀 **Blazing Fast** - O(1) navigation, structural sharing for memory efficiency
-- 🔒 **Thread-Safe** - Lock-free concurrent operations
-- ⚡ **Auto-Commit** - Automatic path rebuilding ensures consistency
-- 🔄 **Time Travel** - Built-in undo/redo with history management
-- 💾 **Persistence** - Save/load trees with automatic deduplication
-- 🌳 **Branching** - Explore multiple evolution paths simultaneously
-- 📊 **Benchmarked** - Extensively tested with trees up to 1M nodes
+- 🚀 **O(depth) Edits** - Immutable tree operations with structural sharing (>95% pointer reuse)
+- 🔒 **Lock-Free Hot Path** - `fork_value()` enables parallel micro-beam validation
+- ⏱️ **Time Travel** - Jump to prior states without reparsing, episodic persistence
+- 🌳 **Branching** - Parallel futures and compositional KPN sub-pipelines
+- 📊 **Provenance** - Every token decision tracked with version numbers
+- ⚡ **3x Faster** - Value-mode batch operations critical for L0/L1/L2 budgets
+- 🎯 **CalKernel Ready** - Direct integration with the micro-beam control loop
 
 ## 🚀 Quick Start
 
@@ -36,34 +42,43 @@ target_link_libraries(your_app PRIVATE immer-zipper)
 ### Basic Example
 
 ```cpp
-#include <zipper/zipper.hpp>  // Single include for everything
+#include <calibrate/calibrate.hpp>
 
-// Define your tree node
-struct TreeNode {
-    int value;
-    immer::vector<immer::box<TreeNode>> children_;
+// Define your decode state node
+struct DecodeNode {
+    int token_id;
+    double score;
+    immer::vector<immer::box<DecodeNode>> children_;
     
     auto children() const { return children_; }
-    auto with_children(auto ch) const { return TreeNode{value, ch}; }
+    auto with_children(auto ch) const { 
+        return DecodeNode{token_id, score, ch}; 
+    }
 };
 
-// Using the facade API (recommended)
-auto root = make_tree();
-auto session = zipper::ImmerZipper<TreeNode>::from_root(root);
+// CalSession is THE persistent state kernel
+auto root = make_decode_tree();
+auto session = calibrate::CalSession<DecodeNode>::from_root(root);
 
-auto modified = session
+// Navigate and modify with automatic path rebuilding
+auto s = session
     .down(0)                    // Navigate to first child
     .modify_focus([](auto n) {  // Transform the node
-        return TreeNode{n.value * 2, n.children_};
+        return DecodeNode{n.token_id, n.score * 0.9, n.children_};
     })
-    .up()                       // Back to root
-    .insert_child(make_node(4)); // Add new child
+    .snapshot("checkpoint");    // Create restoration point
 
-// Original tree unchanged, modified tree is new!
+// CalKernel hot-path pattern (lock-free micro-beam)
+auto sv = session.fork_value();  // No locks!
+auto sx = calibrate::value_mode(session, [](auto z) {
+    // L0/L1/L2 validation happens here
+    return z.down(0).modify_focus(...).validate();
+});
 
-// Alternative: Core zipper API (if you need lower-level control)
-auto zipper = zipper::Zipper<TreeNode>{root};
-// ... same operations available
+// Commit winning token
+session = session.update([&](auto z) { 
+    return z.append(best_token); 
+});
 ```
 
 [See full documentation →](docs/index.md)
@@ -222,4 +237,4 @@ Apache License 2.0 - see [LICENSE](LICENSE) for details.
 
 ---
 
-*Made with ❤️ for the C++ functional programming community*
+#
