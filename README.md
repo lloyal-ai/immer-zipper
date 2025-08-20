@@ -1,10 +1,14 @@
-# Calibrate - Real-time agentic decoding kernel for LLM runtimes
+# Calibrate - Real-time agentic decoding kernel
 
 **Calibrate** is a **real-time agentic decoding kernel** that puts **semantic validation in the decode loop**. It eliminates most semantic retries by testing speculative micro-candidates against a **persistent, time-traveling state**, and committing exactly one token per step—with provenance.
 
 **Result:** lower p95/p99 latency, fewer failure spirals, and **reliable on-device generation** without upsizing the model.
 
-# CalSession - Persistent State Kernel for Calibrate
+## CalKernel
+
+_TBC_
+
+## CalSession - Persistent State Kernel for Calibrate
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![C++](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
@@ -13,7 +17,7 @@
 
 > The persistent state kernel for **Calibrate** - an agentic decoding system with Type-0 semantic validation in the decode hot path. Built on [immer](https://github.com/arximboldi/immer)'s persistent data structures with immutable zipper-based tree navigation.
 
-## ✨ Features - CalSession
+### ✨ Features - CalSession
 
 - 🚀 **O(depth) Edits** - Immutable tree operations with structural sharing (>95% pointer reuse)
 - 🔒 **Lock-Free Hot Path** - `fork_value()` enables parallel micro-beam validation
@@ -23,9 +27,9 @@
 - ⚡ **3x Faster** - Value-mode batch operations critical for L0/L1/L2 budgets
 - 🎯 **CalKernel Ready** - Direct integration with the micro-beam control loop
 
-## 🚀 Quick Start
+### 🚀 Quick Start
 
-### Installation
+#### Installation
 
 ```cmake
 include(FetchContent)
@@ -39,7 +43,7 @@ FetchContent_MakeAvailable(immer-zipper)
 target_link_libraries(your_app PRIVATE immer-zipper)
 ```
 
-### Basic Example
+#### Basic Example
 
 ```cpp
 #include <calibrate/calibrate.hpp>
@@ -83,26 +87,31 @@ session = session.update([&](auto z) {
 
 [See full documentation →](docs/index.md)
 
-## 📚 Documentation
+### 📚 Documentation
 
-### Getting Started
-- [Installation Guide](docs/getting-started/installation.md) - Setup instructions
-- [Quick Start](docs/getting-started/quick-start.md) - Your first zipper program
-- [Core Concepts](docs/getting-started/concepts.md) - Understanding the zipper pattern
+#### Getting Started
+- [Installation Guide](docs/session/getting-started/installation.md) - Setup instructions
+- [Quick Start](docs/session/getting-started/quick-start.md) - Your first zipper program
+- [Core Concepts](docs/session/getting-started/concepts.md) - Understanding the zipper pattern
 
-### Guides
-- [User Guide](docs/user-guide/basic-navigation.md) - Navigation and modifications
-- [Advanced Patterns](docs/patterns/overview.md) - 7 powerful patterns
-- [API Reference](docs/api/core/zipper.md) - Complete API documentation
+#### CalSession Guides
+- [API Reference](docs/session/api/core/zipper.md) - Complete API documentation
+- [Performance Guide](docs/session/PERFORMANCE.md) - Optimization patterns
+- [Session Handle Patterns](docs/session/session-handle.md) - Advanced usage
 
-### Examples
+#### Strategic Documentation
+- [Calibrate Roadmap](docs/strategic/roadmap.md) - Development milestones
+- [Product Brief](docs/strategic/product.md) - Business case and positioning
+- [Engineering Whitepaper](docs/strategic/engineering.md) - Technical deep dive
+
+#### Examples
 - [Simple Examples](examples/minimal.cpp) - Basic usage
 - [Complex Trees](examples/complex_tree_test.cpp) - Advanced scenarios
 - [Deep Recursion](examples/deep_recursion_test.cpp) - Handling deep trees
 
-## 🎯 Use Cases
+### 🎯 Use Cases
 
-immer-zipper excels at:
+CalSession excels at:
 - **Text Editors** - Document trees with undo/redo
 - **Game Development** - Game state management with time travel
 - **Compilers** - AST manipulation and transformation
@@ -114,26 +123,14 @@ immer-zipper excels at:
   auto candidate1 = value_mode(session, [](auto z) { 
       return z.down(0).modify_focus(parse_as_json); 
   });
-  auto candidate2 = zipper::value_mode(session, [](auto z) { 
+  auto candidate2 = calibrate::value_mode(session, [](auto z) { 
       return z.down(0).modify_focus(parse_as_yaml); 
   });
   // Select best candidate based on validity/score
   session = select_best({candidate1, candidate2});
   ```
 
-## 📊 Performance
-
-Benchmarked on Apple M2 Pro (16GB):
-
-| Operation | Performance | Tree Size |
-|-----------|------------|-----------|
-| Navigation | 13-20M ops/sec | 10,000 depth |
-| Modification | ~2μs | 1M nodes |
-| Memory Sharing | ~95% | Between versions |
-
-[Full benchmark results →](BENCHMARK_RESULTS_ACTUAL.md)
-
-## 🛠️ Advanced Features
+### 🛠️ Advanced Features
 
 ### All Features Included
 
@@ -166,75 +163,74 @@ target_link_libraries(your_app PRIVATE
 #define ZIPPER_WITH_EXPECTED
 ```
 
-## 🚀 Performance
+### 📊 Performance
 
-After the facade refactor, immer-zipper achieved significant performance improvements:
+Benchmarked on Apple M2 Pro (16GB):
 
-| Operation | Performance Gain | Speed |
-|-----------|-----------------|-------|
-| **Navigate Down** | 13.2% faster | ~59-70 ns/level |
-| **Navigate Up** | 5.3% faster | ~60 ns/level |
-| **Deep Rebuild** | 3.6% faster | ~289 ns/level |
-| **Value Mode** | 3x faster in tight loops | See batch helpers |
+| Operation | Performance | Details |
+|-----------|------------|---------|
+| **Navigation** | 13-20M ops/sec | 10,000 depth tree |
+| **Navigate Down** | ~59-70 ns/level | 13.2% faster after refactor |
+| **Navigate Up** | ~60 ns/level | 5.3% faster after refactor |
+| **Deep Rebuild** | ~289 ns/level | 3.6% faster after refactor |
+| **Modification** | ~2μs | 1M nodes |
+| **Value Mode** | 3x faster | In tight loops |
+| **Memory Sharing** | ~95% | Between versions |
 
-### Performance Patterns
+#### Performance Patterns
 
-For performance-critical code, use the included batch helpers (automatically available via `#include <zipper/zipper.hpp>`):
+For performance-critical code, use the included batch helpers:
 
 ```cpp
-#include <zipper/zipper.hpp>  // Already includes batch_helpers.hpp
+#include <calibrate/calibrate.hpp>
 
 // Value mode: 3x faster in tight loops
-session = zipper::value_mode(session, [](auto z) {
+session = calibrate::value_mode(session, [](auto z) {
     return z.down(0).modify_focus(...).right().modify_focus(...);
 });
 
 // Batch modifications
-session = zipper::batch_modify(session,
+session = calibrate::batch_modify(session,
     [](auto& n) { n.value += 1; },
     [](auto& n) { n.label = "modified"; }
 );
 
 // Efficient deep navigation
-session = zipper::navigate_to_path(session, {0, 2, 1, 3});
+session = calibrate::navigate_to_path(session, {0, 2, 1, 3});
 ```
 
-See [Performance Guide](docs/PERFORMANCE.md) for detailed patterns and benchmarks.
+See [Performance Guide](docs/session/PERFORMANCE.md) for detailed patterns and benchmarks.
 
-## 🤝 Contributing
+### 🤝 Contributing
 
 We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for details.
 
-### Ways to Contribute
+#### Ways to Contribute
 - 🐛 Report bugs and issues
 - 💡 Suggest new features
 - 📝 Improve documentation
 - 🔧 Submit pull requests
 - ⭐ Star the project
 
-## 📋 Requirements
+### 📋 Requirements
 
 - **C++17** or later
 - **CMake 3.14+**
 - **[immer](https://github.com/arximboldi/immer)** (fetched automatically)
 
-## 📄 License
+### 📄 License
 
 Apache License 2.0 - see [LICENSE](LICENSE) for details.
 
-## 🙏 Acknowledgments
+### 🙏 Acknowledgments
 
 - Built on [immer](https://github.com/arximboldi/immer) by Juan Pedro Bolivar Puente
 - Inspired by Clojure's zippers and Haskell's functional patterns
 - Part of the [lloyal-ai](https://github.com/lloyal-ai) ecosystem
 
-## 🔗 Links
+### 🔗 Links
 
 - [GitHub Repository](https://github.com/lloyal-ai/immer-zipper)
 - [Documentation](docs/index.md)
 - [Issue Tracker](https://github.com/lloyal-ai/immer-zipper/issues)
 - [lloyal-ai Organization](https://github.com/lloyal-ai)
-
----
-
-#
