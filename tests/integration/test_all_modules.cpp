@@ -238,10 +238,15 @@ void test_serialization() {
         auto loaded_zipper = loaded.get_zipper();
         assert(loaded.session_id() == "session_001");
         
-        // Check modified value preserved
-        auto check = loaded_zipper.down(0).down(1);
-        assert(check.focus().value == 999);
+        // Check modified value preserved - loaded zipper is already at the saved position
+        assert(loaded_zipper.focus().value == 999);
         std::cout << "   ✓ Structure preserved" << std::endl;
+        
+        // Also verify we can navigate from root to the same position
+        auto from_root = zipper::Zipper<TestNode>{loaded_zipper.root()};
+        auto check = from_root.down(0).down(1);
+        assert(check.focus().value == 999);
+        std::cout << "   ✓ Can navigate from root to modified position" << std::endl;
         
         // Check structural sharing
         auto orig_branch2 = &zipper.root()->children_[1].get();
@@ -1166,7 +1171,7 @@ void test_critical_invariants() {
         
         // Test that History handles many operations without unbounded growth
         // This is a conceptual test - actual API may differ
-        History<Z> sliding_history{Z{root}};
+        History<Z> sliding_history(Z{root}, 10);
         
         // Push many states
         Z current_state = Z{root};
@@ -1236,7 +1241,7 @@ void test_patterns_1_2() {
     std::cout << "2. Testing history with undo/redo..." << std::endl;
     {
         using zipper::History;
-        History<Z> history{Z{root}};
+        History<Z> history(Z{root}, 100);
         
         auto z1 = history.current();
         assert(z1->focus().value == 1000);

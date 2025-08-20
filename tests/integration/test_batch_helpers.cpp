@@ -93,6 +93,7 @@ void test_value_mode() {
     assert(session.version() == initial_version + 1);
     
     // Verify modifications applied
+    // Note: Navigation modifies the shared state, so we need to navigate from a fresh position
     assert(session.down(0).focus_value().value == "modified_child1");
     assert(session.down(0).focus_value().counter == 1);
     assert(session.down(1).focus_value().value == "modified_child2");

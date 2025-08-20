@@ -59,9 +59,11 @@ jobs:
     - name: Run Integration Tests
       working-directory: build
       run: |
-        ./test_integration_smoke || ./Debug/test_integration_smoke || ./Release/test_integration_smoke || true
-        ./test_integration_comprehensive || ./Debug/test_integration_comprehensive || ./Release/test_integration_comprehensive || true
-      continue-on-error: true  # Don't fail if binary is in different location
+        # Run smoke test (always built)
+        ./test_integration_smoke || ./Debug/test_integration_smoke || ./Release/test_integration_smoke
+        # Run facade test
+        ./test_immer_zipper_facade || ./Debug/test_immer_zipper_facade || ./Release/test_immer_zipper_facade
+        # Note: test_integration_comprehensive is outdated and no longer built
     
   # Single comprehensive test job (no matrix needed!)
   integration:
@@ -88,10 +90,12 @@ jobs:
       working-directory: build
       run: |
         ctest --output-on-failure
-        # Run specific integration tests that may not be in ctest
-        ./test_integration_smoke || true
-        ./test_immer_zipper_facade || true
-        ./test_api_contract || true
+        # Verify key tests explicitly
+        ./test_integration_smoke
+        ./test_immer_zipper_facade
+        ./test_api_contract
+        ./test_all_modules
+        ./test_batch_helpers
     
     - name: Memory check with valgrind
       working-directory: build

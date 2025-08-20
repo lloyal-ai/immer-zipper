@@ -4,6 +4,7 @@
 #include <optional>
 #include <algorithm>
 #include <cstddef>
+#include <type_traits>
 
 namespace zipper {
 
@@ -14,15 +15,30 @@ namespace zipper {
 template<class T>
 class History {
 public:
-    History(std::size_t max = 1000) : max_(max) {}
+    // Constructor for empty history - always use default if not specified
+    History() : states_{}, index_{0}, max_{1000} {}
     
-    explicit History(T initial_state, std::size_t max = 1000)
-        : states_(immer::vector<T>{}.push_back(std::move(initial_state)))
-        , index_(0)
-        , max_(max) {}
+    // Constructor with explicit max size (no default to avoid ambiguity with T=numeric)
+    explicit History(std::size_t max) 
+        : states_{}
+        , index_{0}
+        , max_{max} {}
+    
+    // Constructor with initial state and max (both required to avoid ambiguity)
+    History(const T& initial_state, std::size_t max)
+        : states_(immer::vector<T>{}.push_back(initial_state))
+        , index_{0}
+        , max_{max} {}
 
     // Push new state, truncating forward history
     void push(const T& state) {
+        // Special handling for empty history
+        if (states_.empty()) {
+            states_ = states_.push_back(state);
+            index_ = 0;
+            return;
+        }
+        
         // Truncate forward history on new branch
         states_ = states_.take(index_ + 1);
         
@@ -43,7 +59,8 @@ public:
             // CRITICAL FIX from production: adjust index after drop
             index_ = states_.size() - 1;
         } else {
-            ++index_;
+            // FIX: index should point to the last element, not one past it
+            index_ = states_.size() - 1;
         }
     }
 

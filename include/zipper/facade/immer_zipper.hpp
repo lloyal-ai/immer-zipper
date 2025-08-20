@@ -106,13 +106,17 @@ private:
         }
     };
     
+    // Each ImmerZipper has its own navigation position
+    Z current_zipper_;
+    
+    // Shared state for tree modifications, history, etc.
     std::shared_ptr<SharedState> state_;
     
 public:
     // ---- Construction ----
     
     explicit ImmerZipper(Z z, size_t history_size = 100)
-        : state_(std::make_shared<SharedState>(std::move(z), history_size)) {}
+        : current_zipper_(z), state_(std::make_shared<SharedState>(std::move(z), history_size)) {}
     
     static ImmerZipper from_root(handle root, size_t history_size = 100) {
         return ImmerZipper{Z{std::move(root)}, history_size};
@@ -127,36 +131,35 @@ public:
     // ---- Navigation (persistent by default) ----
     
     ImmerZipper up() const {
-        return apply_checked_([](Z z) { 
-            return z.up();
-        });
+        ImmerZipper result{*this};
+        result.current_zipper_ = result.current_zipper_.up();
+        return result;
     }
     
     ImmerZipper down(std::size_t i = 0) const {
-        return apply_checked_([i](Z z) { 
-            return z.down(i); 
-        });
+        ImmerZipper result{*this};
+        result.current_zipper_ = result.current_zipper_.down(i);
+        return result;
     }
     
     ImmerZipper left() const {
-        return apply_checked_([](Z z) { 
-            return z.left(); 
-        });
+        ImmerZipper result{*this};
+        result.current_zipper_ = result.current_zipper_.left();
+        return result;
     }
     
     ImmerZipper right() const {
-        return apply_checked_([](Z z) { 
-            return z.right(); 
-        });
+        ImmerZipper result{*this};
+        result.current_zipper_ = result.current_zipper_.right();
+        return result;
     }
     
     ImmerZipper to_root() const {
-        return apply_checked_([](Z z) {
-            while (z.depth() > 0) {
-                z = z.up();
-            }
-            return z;
-        });
+        ImmerZipper result{*this};
+        while (result.current_zipper_.depth() > 0) {
+            result.current_zipper_ = result.current_zipper_.up();
+        }
+        return result;
     }
     
     // ---- History (undo/redo/time-travel) ----
@@ -168,6 +171,7 @@ public:
             state_->branches.erase(state_->current_branch);
             state_->branches.emplace(state_->current_branch, *prev);
             ImmerZipper result{*this};
+            result.current_zipper_ = *prev;  // Update to undone state
             return result;
         }
         return std::nullopt;
@@ -180,6 +184,7 @@ public:
             state_->branches.erase(state_->current_branch);
             state_->branches.emplace(state_->current_branch, *next);
             ImmerZipper result{*this};
+            result.current_zipper_ = *next;  // Update to redone state
             return result;
         }
         return std::nullopt;
@@ -192,6 +197,7 @@ public:
             state_->branches.erase(state_->current_branch);
             state_->branches.emplace(state_->current_branch, *state);
             ImmerZipper result{*this};
+            result.current_zipper_ = *state;  // Update to target state
             return result;
         }
         return std::nullopt;
@@ -204,7 +210,8 @@ public:
     
     size_t history_index() const {
         std::lock_guard<std::mutex> lock(state_->state_mutex);
-        return state_->history.index();
+        // Return human-readable 1-based index (0-based internal + 1)
+        return state_->history.index() + 1;
     }
     
     bool can_undo() const {
@@ -221,94 +228,77 @@ public:
     
     // Safe handle access (preserves structural sharing)
     handle focus_handle() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value.focus_handle();
+        return current_zipper_.focus_handle();
     }
     
     // Value copy for safety when needed
     node_type focus_value() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value.focus();  // returns by value
+        return current_zipper_.focus();  // returns by value
     }
     
     // REMOVED: Dangerous reference-returning focus()
     // const node_type& focus() const;  // Would cause dangling reference
     
     handle root() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value.root();
+        return current_zipper_.root();
     }
     
     std::size_t depth() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value.depth();
+        return current_zipper_.depth();
     }
     
     bool can_up() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value.depth() > 0;
+        return current_zipper_.depth() > 0;
     }
     
     bool can_down() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        // Use focus_handle to avoid unnecessary copy
-        auto h = result.value.focus_handle();
+        auto h = current_zipper_.focus_handle();
         return !h->children().empty();
     }
     
     bool can_left() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        auto left_result = result.value.left();
-        return left_result.focus_handle() != result.value.focus_handle();
+        auto left_result = current_zipper_.left();
+        return left_result.focus_handle() != current_zipper_.focus_handle();
     }
     
     bool can_right() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        auto right_result = result.value.right();
-        return right_result.focus_handle() != result.value.focus_handle();
+        auto right_result = current_zipper_.right();
+        return right_result.focus_handle() != current_zipper_.focus_handle();
     }
     
     // ---- Edits (persistent by default) ----
     
     template<typename Fn>
     ImmerZipper modify_focus(Fn&& f) const {
-        // Use checked application to avoid history spam if modification is no-op
-        return apply_checked_([&](Z z) { 
-            return z.modify_focus(std::forward<Fn>(f)); 
+        // Start from current navigation position
+        return apply_checked_([&, this](Z) { 
+            return current_zipper_.modify_focus(std::forward<Fn>(f)); 
         });
     }
     
     ImmerZipper replace_focus(const node_type& new_node) const {
-        // Use checked application to avoid history spam if replacing with same node
-        return apply_checked_([&](Z z) { 
-            return z.replace_focus(new_node); 
+        // Start from current navigation position
+        return apply_checked_([&, this](Z) { 
+            return current_zipper_.replace_focus(new_node); 
         });
     }
     
     // Structural modifications always record in history (even if they might fail)
     ImmerZipper insert_child(std::size_t idx, handle h) const {
-        return apply_([&](Z z) { 
-            return z.insert_child(idx, h); 
+        return apply_([&, this](Z) { 
+            return current_zipper_.insert_child(idx, h); 
         });
     }
     
     ImmerZipper insert_child(handle h) const {
-        return apply_([&](Z z) { 
-            return z.insert_child(h); 
+        return apply_([&, this](Z) { 
+            return current_zipper_.insert_child(h); 
         });
     }
     
     ImmerZipper remove_child(std::size_t idx) const {
-        return apply_([&](Z z) { 
-            return z.remove_child(idx); 
+        return apply_([&, this](Z) { 
+            return current_zipper_.remove_child(idx); 
         });
     }
     
@@ -507,9 +497,7 @@ public:
     
     // Get immutable value for pure computation
     Z fork_value() const {
-        std::lock_guard<std::mutex> lock(state_->state_mutex);
-        auto result = state_->atomic->read();
-        return result.value;  // copy of persistent zipper
+        return current_zipper_;  // copy of current zipper at its navigation position
     }
     
     // Create independent session (new SharedState)
@@ -594,18 +582,22 @@ private:
             // Get current state
             Z old_z = result.state_->atomic->read().value;
             
-            // Apply operation
-            Z new_z = old_z;  // Initialize with old state
-            result.state_->atomic->update([&](Z z) {
-                new_z = std::invoke(op, std::move(z));
-                return new_z;
-            });
+            // Apply operation (which uses current_zipper_)
+            Z new_z = std::invoke(op, old_z);
             
             // Check if state actually changed
             if (is_same_state(old_z, new_z)) {
                 // No-op: don't update history or version
                 return result;
             }
+            
+            // Update atomic state
+            result.state_->atomic->update([&](Z) {
+                return new_z;
+            });
+            
+            // Update result's current_zipper_ to reflect the new tree
+            result.current_zipper_ = new_z;
             
             // Update shared state only if changed
             result.state_->branches.erase(result.state_->current_branch);
@@ -619,38 +611,47 @@ private:
         return result;
     }
     
-    // One-step atomic transform that keeps branch head in sync and updates history
+    // One-step atomic transform that keeps branch head in sync and optionally updates history
     // Template for performance (avoids std::function overhead)
     // IMPORTANT: Op must be pure w.r.t. the facade (no reentrant facade calls)
     // WARNING: Calling any facade method from within Op will cause deadlock!
     template<class Op>
-    ImmerZipper apply_(Op&& op) const {
+    ImmerZipper apply_(Op&& op, bool record_history = true) const {
         ImmerZipper result{*this};
         
         {
             std::lock_guard<std::mutex> lock(result.state_->state_mutex);
             
-            // Get current state to initialize new_z
-            Z current_z = result.state_->atomic->read().value;
-            Z new_z = current_z;  // Initialize with current state
+            // Get current state
+            Z old_z = result.state_->atomic->read().value;
             
-            // Apply operation
-            result.state_->atomic->update([&](Z z) {
-                new_z = std::invoke(op, std::move(z));
+            // Apply operation (which uses current_zipper_)
+            Z new_z = std::invoke(op, old_z);
+            
+            // Update atomic state
+            result.state_->atomic->update([&](Z) {
                 return new_z;
             });
+            
+            // Update result's current_zipper_ to reflect the new tree
+            result.current_zipper_ = new_z;
             
             // Update shared state
             result.state_->branches.erase(result.state_->current_branch);
             result.state_->branches.emplace(result.state_->current_branch, new_z);
-            result.state_->history.push(new_z);
-            result.state_->version.fetch_add(1, std::memory_order_relaxed);
+            
+            // Only update history and version if requested (not for navigation)
+            if (record_history) {
+                result.state_->history.push(new_z);
+                result.state_->version.fetch_add(1, std::memory_order_relaxed);
+            }
         }
         
         // Notify after unlock
         result.state_->state_changed.notify_all();
         return result;
     }
+    
 };
 
 // Type aliases for convenience
