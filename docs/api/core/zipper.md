@@ -15,12 +15,7 @@ The `ImmerZipper` facade provides a unified interface for tree navigation and ma
 
 ```cpp
 // Create from root node
-static ImmerZipper from_root(handle root);
-static ImmerZipper from_root(handle root, size_t history_size);
-
-// Create with initial state
-static ImmerZipper from_zipper(const Zipper<Node>& z);
-static ImmerZipper from_zipper(const Zipper<Node>& z, size_t history_size);
+static ImmerZipper from_root(handle root, size_t history_size = 100);
 ```
 
 ### Example
@@ -62,8 +57,6 @@ bool can_left() const;  // Has previous sibling?
 bool can_right() const; // Has next sibling?
 
 size_t depth() const;   // Distance from root
-bool is_root() const;   // At root position?
-bool is_leaf() const;   // No children?
 ```
 
 ## Modification Operations
@@ -72,25 +65,22 @@ bool is_leaf() const;   // No children?
 
 ```cpp
 // Modify current focus
-ImmerZipper modify_focus(std::function<node_type(const node_type&)> f) const;
+template<typename Fn>
+ImmerZipper modify_focus(Fn&& f) const;
 
-// Replace current focus
-ImmerZipper replace_focus(const node_type& new_focus) const;
-ImmerZipper replace_focus(handle new_handle) const;
+// Replace current focus  
+ImmerZipper replace_focus(const node_type& new_node) const;
 ```
 
 ### Child Operations
 
 ```cpp
 // Insert operations
-ImmerZipper insert_child(handle child) const;           // Append
-ImmerZipper insert_child(size_t index, handle child) const;  // At position
+ImmerZipper insert_child(handle h) const;                    // Append
+ImmerZipper insert_child(size_t idx, handle h) const;        // At position
 
 // Remove operations
-ImmerZipper remove_child(size_t index) const;
-
-// Replace operations  
-ImmerZipper replace_child(size_t index, handle child) const;
+ImmerZipper remove_child(size_t idx) const;
 ```
 
 ## Fork Methods (Isolation)
@@ -154,9 +144,10 @@ std::optional<Zipper<Node>> wait_for_change(
 ## History Operations
 
 ```cpp
-// Navigate history
-ImmerZipper undo() const;
-ImmerZipper redo() const;
+// Navigate history - returns optional since operation may fail
+std::optional<ImmerZipper> undo() const;
+std::optional<ImmerZipper> redo() const;
+std::optional<ImmerZipper> goto_state(size_t index) const;
 
 // Query history
 bool can_undo() const;
@@ -171,41 +162,48 @@ ImmerZipper clear_history() const;
 ## Snapshot Operations
 
 ```cpp
-// Create snapshots
-SnapshotId snapshot(const std::string& description = "") const;
-SnapshotId incremental_snapshot(const std::string& description = "") const;
+// Create snapshots - returns string ID
+std::string snapshot(const std::string& description = "") const;
+std::string incremental_snapshot(const std::string& description = "") const;
 
-// Restore from snapshot
-ImmerZipper restore(SnapshotId id) const;
+// Restore from snapshot - returns bool for success
+bool restore(const std::string& snapshot_id) const;
 
 // List snapshots
-std::vector<SnapshotMetadata> list_snapshots() const;
+std::vector<typename SnapshotManager<Z>::SnapshotMeta> list_snapshots() const;
 
 // Compare snapshots
-std::optional<SnapshotDiff> diff_snapshots(SnapshotId a, SnapshotId b) const;
+std::optional<typename SnapshotManager<Z>::SnapshotDiff> diff_snapshots(
+    const std::string& from_id,
+    const std::string& to_id
+) const;
 ```
 
 ## Branch Operations
 
 ```cpp
 // Create and manage branches
-ImmerZipper create_branch(const std::string& name) const;
-ImmerZipper checkout(const std::string& branch) const;
+void create_branch(const std::string& name) const;
+bool checkout(const std::string& name) const;  // Returns success
 std::vector<std::string> list_branches() const;
-ImmerZipper delete_branch(const std::string& name) const;
+bool delete_branch(const std::string& name) const;  // Returns success
 std::string current_branch() const;
 ```
 
 ## Batch Operations
 
 ```cpp
-// Batch modifications using transients
-template<typename Fn>
-ImmerZipper batch_modify(Fn&& fn) const;
+// Batch modifications using transients - fn receives TransientZipper&
+template<typename BatchFn>
+ImmerZipper batch_modify(BatchFn&& fn) const;
 
 // Modify all nodes matching predicate
 template<typename Pred, typename Fn>
 ImmerZipper modify_all(Pred&& predicate, Fn&& transform) const;
+
+// Convenience method for batch child operations
+template<typename Fn>
+ImmerZipper modify_children(Fn&& fn) const;
 ```
 
 ## Advanced Operations
@@ -341,16 +339,20 @@ int main() {
         return z.down(0).modify_focus(transform).up();
     });
     
-    // History
+    // History (undo/redo return optional)
     auto before = session;
     session = session.modify_focus(change);
-    session = session.undo();  // Back to before
+    if (auto undone = session.undo()) {
+        session = *undone;  // Back to before
+    }
     
     // Snapshots
-    auto snap = session.snapshot("checkpoint");
+    std::string snap = session.snapshot("checkpoint");
     session = session.modify_focus(risky_change);
     if (failed) {
-        session = session.restore(snap);
+        if (session.restore(snap)) {
+            // Successfully restored
+        }
     }
 }
 ```

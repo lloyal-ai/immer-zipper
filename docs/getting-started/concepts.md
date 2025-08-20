@@ -159,7 +159,6 @@ session = session.replace_focus(new_node);
 session = session.insert_child(child);        // Append child
 session = session.insert_child(index, child); // Insert at position
 session = session.remove_child(index);        // Remove child
-session = session.replace_child(index, child); // Replace child
 ```
 
 ### Modification Properties

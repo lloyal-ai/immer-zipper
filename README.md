@@ -99,7 +99,7 @@ immer-zipper excels at:
   auto candidate1 = value_mode(session, [](auto z) { 
       return z.down(0).modify_focus(parse_as_json); 
   });
-  auto candidate2 = value_mode(session, [](auto z) { 
+  auto candidate2 = zipper::value_mode(session, [](auto z) { 
       return z.down(0).modify_focus(parse_as_yaml); 
   });
   // Select best candidate based on validity/score

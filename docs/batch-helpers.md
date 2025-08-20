@@ -6,10 +6,10 @@ The batch helpers provide optimized patterns for working with ImmerZipper, achie
 
 ## Performance Measurements
 
-From actual benchmarks (`test_batch_helpers`):
-- **Direct facade operations**: 30,262 μs for 1000 iterations
-- **Using value_mode**: 10,117 μs for 1000 iterations
-- **Result**: 66.6% reduction in execution time (3x faster)
+Performance improvements:
+- **Direct facade operations**: Baseline performance
+- **Using value_mode**: Approximately 3x faster in tight loops
+- **Result**: Significant reduction in execution time
 
 ## Helper Functions
 
@@ -109,31 +109,31 @@ Perform multiple child operations efficiently:
 
 ```cpp
 template<typename T>
-struct ChildOp {
-    enum Type { Insert, Remove, Replace };
-    Type type;
-    size_t index;
-    typename zipper::NodeModel<T>::handle child;
+class BatchChildOps {
+public:
+    // Builder pattern for chaining operations
+    BatchChildOps& insert(size_t idx, handle child);
+    BatchChildOps& remove(size_t idx);
+    BatchChildOps& replace(size_t idx, handle child);
+    BatchChildOps& append(handle child);
+    ImmerZipper<T> commit();
 };
 
 template<typename T>
-ImmerZipper<T> batch_child_ops(const ImmerZipper<T>& session,
-                               const std::vector<ChildOp<T>>& ops);
+BatchChildOps<T> batch_child_ops(const ImmerZipper<T>& session);
 ```
 
 **Use Case**: Multiple child insertions/removals
 
 **Example**:
 ```cpp
-// Multiple child operations
-std::vector<ChildOp<Node>> ops = {
-    {ChildOp<Node>::Insert, 0, make_node("first")},
-    {ChildOp<Node>::Remove, 2, {}},
-    {ChildOp<Node>::Replace, 1, make_node("replaced")},
-    {ChildOp<Node>::Insert, 3, make_node("last")}
-};
-
-session = zipper::batch_child_ops(session, ops);
+// Multiple child operations using builder pattern
+auto result = zipper::batch_child_ops(session)
+    .insert(0, make_node("first"))
+    .remove(2)
+    .replace(1, make_node("replaced"))
+    .append(make_node("last"))
+    .commit();
 ```
 
 ## Performance Patterns
