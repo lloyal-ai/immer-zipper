@@ -30,13 +30,13 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(immer-zipper)
 
-target_link_libraries(your_app PRIVATE immer-zipper::core)
+target_link_libraries(your_app PRIVATE immer-zipper)
 ```
 
 ### Basic Example
 
 ```cpp
-#include <zipper/core/zipper.hpp>
+#include <zipper/zipper.hpp>  // Single include for everything
 
 // Define your tree node
 struct TreeNode {
@@ -47,20 +47,23 @@ struct TreeNode {
     auto with_children(auto ch) const { return TreeNode{value, ch}; }
 };
 
-// Navigate and modify trees immutably
+// Using the facade API (recommended)
 auto root = make_tree();
-auto zipper = zipper::make_zipper(root);
+auto session = zipper::ImmerZipper<TreeNode>::from_root(root);
 
-auto modified = zipper
+auto modified = session
     .down(0)                    // Navigate to first child
     .modify_focus([](auto n) {  // Transform the node
-        n.value *= 2;
-        return n;
+        return TreeNode{n.value * 2, n.children_};
     })
     .up()                       // Back to root
     .insert_child(make_node(4)); // Add new child
 
 // Original tree unchanged, modified tree is new!
+
+// Alternative: Core zipper API (if you need lower-level control)
+auto zipper = zipper::Zipper<TreeNode>{root};
+// ... same operations available
 ```
 
 [See full documentation →](docs/index.md)
@@ -90,6 +93,18 @@ immer-zipper excels at:
 - **Compilers** - AST manipulation and transformation
 - **UI Frameworks** - Virtual DOM and state management
 - **Data Processing** - Functional transformations on hierarchical data
+- **Agentic Parsing** - Structured decoding with counterfactual exploration:
+  ```cpp
+  // Branch to explore multiple parse paths
+  auto candidate1 = value_mode(session, [](auto z) { 
+      return z.down(0).modify_focus(parse_as_json); 
+  });
+  auto candidate2 = zipper::value_mode(session, [](auto z) { 
+      return z.down(0).modify_focus(parse_as_yaml); 
+  });
+  // Select best candidate based on validity/score
+  session = select_best({candidate1, candidate2});
+  ```
 
 ## 📊 Performance
 
@@ -105,13 +120,17 @@ Benchmarked on Apple M2 Pro (16GB):
 
 ## 🛠️ Advanced Features
 
-### Optional Modules
+### All Features Included
 
-Enable advanced patterns as needed:
+All features are available by default via the unified facade. You can still link individual interface targets if you want finer-grained builds:
 
 ```cmake
+# Recommended: Everything included
+target_link_libraries(your_app PRIVATE immer-zipper)
+
+# Optional: Fine-grained linking (if needed)
 target_link_libraries(your_app PRIVATE
-    immer-zipper::core         # Core functionality
+    immer-zipper::core         # Core functionality only
     immer-zipper::concurrency  # Thread-safe operations
     immer-zipper::snapshots    # Differential snapshots
     immer-zipper::transients   # Batch operations
@@ -131,6 +150,41 @@ target_link_libraries(your_app PRIVATE
 // Use C++23 expected<T,E>
 #define ZIPPER_WITH_EXPECTED
 ```
+
+## 🚀 Performance
+
+After the facade refactor, immer-zipper achieved significant performance improvements:
+
+| Operation | Performance Gain | Speed |
+|-----------|-----------------|-------|
+| **Navigate Down** | 13.2% faster | ~59-70 ns/level |
+| **Navigate Up** | 5.3% faster | ~60 ns/level |
+| **Deep Rebuild** | 3.6% faster | ~289 ns/level |
+| **Value Mode** | 3x faster in tight loops | See batch helpers |
+
+### Performance Patterns
+
+For performance-critical code, use the included batch helpers (automatically available via `#include <zipper/zipper.hpp>`):
+
+```cpp
+#include <zipper/zipper.hpp>  // Already includes batch_helpers.hpp
+
+// Value mode: 3x faster in tight loops
+session = zipper::value_mode(session, [](auto z) {
+    return z.down(0).modify_focus(...).right().modify_focus(...);
+});
+
+// Batch modifications
+session = zipper::batch_modify(session,
+    [](auto& n) { n.value += 1; },
+    [](auto& n) { n.label = "modified"; }
+);
+
+// Efficient deep navigation
+session = zipper::navigate_to_path(session, {0, 2, 1, 3});
+```
+
+See [Performance Guide](docs/PERFORMANCE.md) for detailed patterns and benchmarks.
 
 ## 🤝 Contributing
 

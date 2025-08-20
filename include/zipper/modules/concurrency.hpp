@@ -2,7 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_CONCURRENCY
+// Concurrency support is always enabled
 
 #include "../core/zipper.hpp"
 #include <atomic>
@@ -65,10 +65,8 @@ private:
     // Version tracking
     std::atomic<uint64_t> global_version_{0};
     
-    // Change notification
-    mutable std::condition_variable_any state_changed_;
-    std::vector<std::function<void(const Zipper&, uint64_t)>> change_listeners_;
-    mutable std::mutex listeners_mutex_;
+    // Note: Change notification removed - handled by facade's wait_for_change()
+    // Listeners/subscriptions belong in RPP reactive layer, not here
     
     // Conflict resolution
     ConflictStrategy conflict_strategy_ = ConflictStrategy::LastWrite;
@@ -129,10 +127,8 @@ private:
         
         metrics_.writes++;
         
-        // Notify listeners
+        // Notify done by facade if needed
         lock.unlock();
-        state_changed_.notify_all();
-        notify_listeners(new_zipper, new_version);
         
         return {new_zipper, new_version, true};
     }
@@ -159,8 +155,6 @@ private:
         metrics_.writes++;
         
         lock.unlock();
-        state_changed_.notify_all();
-        notify_listeners(new_zipper, new_version);
         
         return {new_zipper, new_version, true};
     }
@@ -187,8 +181,6 @@ private:
             metrics_.writes++;
             
             lock.unlock();
-            state_changed_.notify_all();
-            notify_listeners(new_zipper, new_version);
             
             return {new_zipper, new_version, true};
         }
@@ -217,8 +209,6 @@ private:
         metrics_.conflicts++;
         
         lock.unlock();
-        state_changed_.notify_all();
-        notify_listeners(merged, new_version);
         
         return {merged, new_version, true};
     }
@@ -252,8 +242,6 @@ private:
                 metrics_.writes++;
                 
                 lock.unlock();
-                state_changed_.notify_all();
-                notify_listeners(new_zipper, new_version);
                 
                 return {new_zipper, new_version, true};
             }
@@ -266,16 +254,7 @@ private:
         return {current_state_.zipper, current_state_.version, false};
     }
     
-    // Notify change listeners
-    void notify_listeners(const Zipper& z, uint64_t version) {
-        std::lock_guard lock(listeners_mutex_);
-        for (const auto& listener : change_listeners_) {
-            // Run listeners asynchronously to avoid blocking
-            std::thread([listener, z, version]() {
-                listener(z, version);
-            }).detach();
-        }
-    }
+    // Note: notify_listeners removed - subscriptions belong in RPP layer
     
 public:
     explicit ConcurrentZipper(const Zipper& initial)
@@ -345,8 +324,6 @@ public:
         metrics_.writes++;
         
         lock.unlock();
-        state_changed_.notify_all();
-        notify_listeners(desired, new_version);
         
         return {true, new_version, true};
     }
@@ -361,50 +338,10 @@ public:
         });
     }
     
-    // Wait for specific version
-    std::optional<Zipper> wait_for_version(
-        uint64_t target_version,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds(0)
-    ) const {
-        std::shared_lock lock(state_mutex_);
-        
-        auto predicate = [this, target_version]() {
-            return current_state_.version >= target_version;
-        };
-        
-        if (timeout.count() > 0) {
-            if (!state_changed_.wait_for(lock, timeout, predicate)) {
-                return std::nullopt;  // Timeout
-            }
-        } else {
-            state_changed_.wait(lock, predicate);
-        }
-        
-        return current_state_.zipper;
-    }
+    // Note: wait methods removed - facade handles all wait operations
+    // Version tracking remains for facade to use
     
-    // Wait for any change
-    Zipper wait_for_change(uint64_t after_version) const {
-        std::shared_lock lock(state_mutex_);
-        state_changed_.wait(lock, [this, after_version]() {
-            return current_state_.version > after_version;
-        });
-        return current_state_.zipper;
-    }
-    
-    // Subscribe to changes
-    size_t add_listener(std::function<void(const Zipper&, uint64_t)> listener) {
-        std::lock_guard lock(listeners_mutex_);
-        change_listeners_.push_back(listener);
-        return change_listeners_.size() - 1;
-    }
-    
-    void remove_listener(size_t index) {
-        std::lock_guard lock(listeners_mutex_);
-        if (index < change_listeners_.size()) {
-            change_listeners_.erase(change_listeners_.begin() + index);
-        }
-    }
+    // Note: add_listener/remove_listener removed - use RPP for subscriptions
     
     // Batch operations with single lock
     template<typename... Ops>
@@ -426,8 +363,6 @@ public:
         metrics_.writes++;
         
         lock.unlock();
-        state_changed_.notify_all();
-        notify_listeners(result, new_version);
         
         return {result, new_version, true};
     }
@@ -476,5 +411,3 @@ ConcurrentZipper<Zipper> make_concurrent(const Zipper& z) {
 }
 
 } // namespace zipper
-
-#endif // ZIPPER_WITH_CONCURRENCY

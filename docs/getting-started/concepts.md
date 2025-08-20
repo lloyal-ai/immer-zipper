@@ -9,6 +9,13 @@ The zipper is a functional programming pattern for navigating and updating immut
 1. **Focus**: The current node you're looking at
 2. **Context**: The path from that node back to the root
 
+### ImmerZipper: Session Handle Architecture
+
+The `ImmerZipper` facade provides a **shared mutable session handle** over immutable zipper values. This means:
+- Multiple copies of an `ImmerZipper` share the same underlying state
+- Modifications through any handle affect all handles
+- Use `fork_value()` or `fork_session()` when you need isolation
+
 ### Visual Representation
 
 Imagine navigating this tree:
@@ -102,11 +109,12 @@ This ensures the tree is always consistent after any operation.
 ### Basic Movements
 
 ```cpp
-zipper.up()      // Move to parent
-zipper.down(i)   // Move to i-th child
-zipper.left()    // Move to previous sibling
-zipper.right()   // Move to next sibling
-zipper.root()    // Get the root (returns handle, not zipper)
+session.up()        // Move to parent
+session.down(i)     // Move to i-th child  
+session.left()      // Move to previous sibling
+session.right()     // Move to next sibling
+session.root()      // Get the root tree
+session.to_root()   // Navigate to root position
 ```
 
 ### Navigation Properties
@@ -118,19 +126,19 @@ zipper.root()    // Get the root (returns handle, not zipper)
 ### Navigation Example
 
 ```cpp
-// Navigate a family tree
-auto z = make_zipper(root);
+// Create a session from root
+auto session = zipper::ImmerZipper<Node>::from_root(root);
 
 // Go to first child's second child
-auto grandchild = z.down(0).down(1);
+session = session.down(0).down(1);
 
 // Move between siblings
-auto next = grandchild.right();
-auto prev = next.left();
+session = session.right();
+session = session.left();
 
 // Return to root
-auto back = grandchild.up().up();
-assert(&back.focus() == &z.focus());
+session = session.to_root();
+assert(session.depth() == 0);
 ```
 
 ## Modification Operations
@@ -139,19 +147,18 @@ assert(&back.focus() == &z.focus());
 
 ```cpp
 // Modify current node
-zipper.modify_focus([](auto node) {
+session = session.modify_focus([](auto node) {
     node.value *= 2;
     return node;
 });
 
 // Replace current node
-zipper.with_focus(new_node);
+session = session.replace_focus(new_node);
 
 // Child operations
-zipper.insert_child(child);        // Append child
-zipper.insert_child(index, child); // Insert at position
-zipper.remove_child(index);        // Remove child
-zipper.replace_child(index, child); // Replace child
+session = session.insert_child(child);        // Append child
+session = session.insert_child(index, child); // Insert at position
+session = session.remove_child(index);        // Remove child
 ```
 
 ### Modification Properties
@@ -247,49 +254,61 @@ std::vector<Node> children;                // Less efficient
 ```
 
 ### 2. Batch Operations
-For multiple modifications, consider transients:
+Use the included batch helpers for 3x performance:
 ```cpp
-auto transient = make_transient(zipper);
-auto result = transient
-    .begin_transaction()
-    .insert_child(child1)
-    .insert_child(child2)
-    .insert_child(child3)
-    .commit();
+// Value mode for tight loops
+session = zipper::value_mode(session, [](auto z) {
+    return z.down(0)
+            .modify_focus(transform1)
+            .right()
+            .modify_focus(transform2);
+});
+
+// Batch modifications
+session = zipper::batch_modify(session,
+    [](auto& n) { n.value *= 2; },
+    [](auto& n) { n.label = "modified"; }
+);
 ```
 
-### 3. Reuse Zippers
-Keep zippers for frequently accessed positions:
+### 3. Fork for Isolation
+Use fork methods when you need independent state:
 ```cpp
-auto root_zipper = make_zipper(root);
-auto important_node = root_zipper.down(0).down(2);
-// Keep important_node for quick access
+// Get immutable value for pure computation
+auto value = session.fork_value();
+auto modified = value.down(0).modify_focus(transform);
+
+// Create independent session
+auto isolated = session.fork_session();
+isolated = isolated.modify_focus(experiment);
+// Original session unaffected
 ```
 
-### 4. Think Functionally
-Embrace immutability instead of fighting it:
+### 4. Understand Session Semantics
+Remember that ImmerZipper is a shared session:
 ```cpp
-// Good: Return new state
-auto process(auto zipper) {
-    return zipper.modify_focus(transform);
-}
+// Copies share state
+auto session1 = zipper::ImmerZipper<Node>::from_root(root);
+auto session2 = session1;  // SHARES state
 
-// Avoid: Trying to mutate
-void process(auto& zipper) {  // Can't mutate immutable!
-    zipper = zipper.modify_focus(transform);  // Awkward
-}
+session2 = session2.modify_focus(transform);
+// session1 sees the change too!
+
+// Use fork for isolation
+auto independent = session1.fork_session();
+independent = independent.modify_focus(transform);
+// session1 unaffected
 ```
 
 ## Next Steps
 
 Now that you understand the core concepts:
 
-- Learn about [Basic Navigation](../user-guide/basic-navigation.md)
-- Explore [Tree Modifications](../user-guide/tree-modification.md)
-- Understand [Auto-Commit](../user-guide/auto-commit.md) in detail
-- Discover [Structural Sharing](../user-guide/structural-sharing.md) benefits
+- Learn about [Facade Usage](../facade_usage.md) and shared session semantics
+- Understand [Session Handle](../session-handle.md) architecture in detail
+- Explore [Batch Helpers](../batch-helpers.md) for 3x performance
+- Read the [Migration Guide](../migration-guide.md) if upgrading
 
-Or jump into advanced patterns:
-- [History and Undo/Redo](../patterns/history-undo-redo.md)
-- [Thread-Safe Operations](../patterns/concurrency.md)
-- [Batch Operations](../patterns/batch-operations.md)
+Or explore the complete API:
+- [ImmerZipper API Reference](../api/core/zipper.md)
+- [Performance Benchmarks](../PERFORMANCE.md)

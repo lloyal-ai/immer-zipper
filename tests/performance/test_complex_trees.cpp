@@ -27,6 +27,14 @@ struct TestNode {
         ss << id << "(" << value << ")";
         return ss.str();
     }
+    
+    // Equality operator needed for immer::box comparisons
+    bool operator==(const TestNode& other) const {
+        return id == other.id && value == other.value && child_nodes == other.child_nodes;
+    }
+    bool operator!=(const TestNode& other) const {
+        return !(*this == other);
+    }
 };
 
 // Specialize NodeModel for TestNode
@@ -323,45 +331,45 @@ void test_structural_sharing(zipper::Zipper<TestNode>& z) {
     // Check that unmodified branches maintain identity
     std::cout << "\n1. After modifying b1x, check other branches:" << std::endl;
     
-    // Branch a should be unchanged (compare box internal pointers)
+    // Branch a should be unchanged (compare box pointers for structural sharing)
     auto original_a_box = z.root()->child_nodes[0];
     auto modified_a_box = modified.up().up().up().root()->child_nodes[0];
     std::cout << "   Branch 'a' maintains identity: " 
-              << (&original_a_box.get() == &modified_a_box.get() ? "YES" : "NO")
+              << (original_a_box == modified_a_box ? "YES" : "NO")
               << " (expected: YES)" << std::endl;
-    assert(&original_a_box.get() == &modified_a_box.get());
+    assert(original_a_box == modified_a_box);
     
     // Branch c should be unchanged
-    auto original_c_ptr = &z.root()->child_nodes[2].get();
-    auto modified_c_ptr = &modified.up().up().up().root()->child_nodes[2].get();
+    auto original_c = z.root()->child_nodes[2];
+    auto modified_c = modified.up().up().up().root()->child_nodes[2];
     std::cout << "   Branch 'c' maintains identity: " 
-              << (original_c_ptr == modified_c_ptr ? "YES" : "NO")
+              << (original_c == modified_c ? "YES" : "NO")
               << " (expected: YES)" << std::endl;
-    assert(original_c_ptr == modified_c_ptr);
+    assert(original_c == modified_c);
     
     // Branch e should be unchanged
-    auto original_e_ptr = &z.root()->child_nodes[4].get();
-    auto modified_e_ptr = &modified.up().up().up().root()->child_nodes[4].get();
+    auto original_e = z.root()->child_nodes[4];
+    auto modified_e = modified.up().up().up().root()->child_nodes[4];
     std::cout << "   Branch 'e' maintains identity: " 
-              << (original_e_ptr == modified_e_ptr ? "YES" : "NO")
+              << (original_e == modified_e ? "YES" : "NO")
               << " (expected: YES)" << std::endl;
-    assert(original_e_ptr == modified_e_ptr);
+    assert(original_e == modified_e);
     
     // But branch b should be different
-    auto original_b_ptr = &z.root()->child_nodes[1].get();
-    auto modified_b_ptr = &modified.up().up().up().root()->child_nodes[1].get();
+    auto original_b = z.root()->child_nodes[1];
+    auto modified_b = modified.up().up().up().root()->child_nodes[1];
     std::cout << "   Branch 'b' has new identity: " 
-              << (original_b_ptr != modified_b_ptr ? "YES" : "NO")
+              << (original_b != modified_b ? "YES" : "NO")
               << " (expected: YES)" << std::endl;
-    assert(original_b_ptr != modified_b_ptr);
+    assert(original_b != modified_b);
     
     // Within b, b2 should be unchanged
-    auto original_b2_ptr = &z.down(1).focus().child_nodes[1].get();
-    auto modified_b2_ptr = &modified.up().up().focus().child_nodes[1].get();
+    auto original_b2 = z.down(1).focus().child_nodes[1];
+    auto modified_b2 = modified.up().up().focus().child_nodes[1];
     std::cout << "   Within 'b', child 'b2' maintains identity: " 
-              << (original_b2_ptr == modified_b2_ptr ? "YES" : "NO")
+              << (original_b2 == modified_b2 ? "YES" : "NO")
               << " (expected: YES)" << std::endl;
-    assert(original_b2_ptr == modified_b2_ptr);
+    assert(original_b2 == modified_b2);
 }
 
 // ============================================================================

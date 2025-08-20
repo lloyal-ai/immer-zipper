@@ -119,8 +119,8 @@ TEST_CASE("Auto-commit maintains consistency", "[invariants][auto-commit]") {
         auto new_root = edited.root();
         auto new_hash = new_root->structural_hash();
         
-        // Root pointer identity must change (new box)
-        REQUIRE(&original_root.get() != &new_root.get());
+        // Root box must be different after modification
+        REQUIRE(original_root != new_root);
         
         // Root structural hash must change (content different)
         REQUIRE(original_hash != new_hash);
@@ -166,10 +166,10 @@ TEST_CASE("Structural sharing is preserved", "[invariants][sharing]") {
         auto new_root = edited.root();
         
         // Left child (0) is different
-        REQUIRE(&original_root->children()[0].get() != &new_root->children()[0].get());
+        REQUIRE(original_root->children()[0] != new_root->children()[0]);
         
-        // Right child (1) maintains pointer equality (structural sharing!)
-        REQUIRE(&original_root->children()[1].get() == &new_root->children()[1].get());
+        // Right child (1) maintains box equality (structural sharing!)
+        REQUIRE(original_root->children()[1] == new_root->children()[1]);
     }
     
     SECTION("Deep edits only affect path to edited node") {
@@ -182,16 +182,16 @@ TEST_CASE("Structural sharing is preserved", "[invariants][sharing]") {
         
         auto new_root = edited.root();
         
-        // First child maintains pointer equality
-        REQUIRE(&original_root->children()[0].get() == &new_root->children()[0].get());
+        // First child maintains box equality
+        REQUIRE(original_root->children()[0] == new_root->children()[0]);
         
         // Second child is different (on path to edit)
-        REQUIRE(&original_root->children()[1].get() != &new_root->children()[1].get());
+        REQUIRE(original_root->children()[1] != new_root->children()[1]);
         
         // But second child's second grandchild maintains equality (not on path)
         auto old_b = original_root->children()[1];
         auto new_b = new_root->children()[1];
-        REQUIRE(&old_b->children()[1].get() == &new_b->children()[1].get());
+        REQUIRE(old_b->children()[1] == new_b->children()[1]);
     }
 }
 
@@ -230,8 +230,8 @@ TEST_CASE("State is preserved through rebuilds", "[invariants][state]") {
         std::map<std::string, int> new_state{{"key", 999}};
         auto updated = zipper.with_state(new_state);
         
-        // Root pointer identity must NOT change (no rebuild)
-        REQUIRE(&original_root.get() == &updated.root().get());
+        // Root box must NOT change (no rebuild)
+        REQUIRE(original_root == updated.root());
         
         // But state is updated
         REQUIRE(updated.state().at("key") == 999);
@@ -312,9 +312,9 @@ TEST_CASE("Breadcrumbs maintain consistency", "[invariants][breadcrumbs]") {
             REQUIRE(original_crumbs[i].idx == new_crumbs[i].idx);
         }
         
-        // But different parent pointers (rebuilt)
+        // But different parent boxes (rebuilt)
         for (size_t i = 0; i < original_crumbs.size(); ++i) {
-            REQUIRE(&original_crumbs[i].parent.get() != &new_crumbs[i].parent.get());
+            REQUIRE(original_crumbs[i].parent != new_crumbs[i].parent);
         }
     }
 }

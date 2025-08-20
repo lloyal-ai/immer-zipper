@@ -2,7 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_TRANSIENTS
+// This module is always enabled
 
 #include "../core/zipper.hpp"
 #include <immer/vector_transient.hpp>
@@ -438,4 +438,3 @@ TransientZipper<Zipper> make_transient(const Zipper& z) {
 
 } // namespace zipper
 
-#endif // ZIPPER_WITH_TRANSIENTS

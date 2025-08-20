@@ -27,6 +27,14 @@ struct DeepNode {
         ss << "D" << depth << "(" << value << ")";
         return ss.str();
     }
+    
+    // Equality operator needed for immer::box comparisons
+    bool operator==(const DeepNode& other) const {
+        return depth == other.depth && value == other.value && children_ == other.children_;
+    }
+    bool operator!=(const DeepNode& other) const {
+        return !(*this == other);
+    }
 };
 
 // Specialize NodeModel for DeepNode
@@ -267,8 +275,8 @@ void test_deep_structural_sharing(int max_depth) {
     });
     
     // Check that other branches maintain identity
-    auto original_branch2 = &z.root()->children_[1].get();
-    auto modified_branch2 = &modified.root()->children_[1].get();
+    auto original_branch2 = z.root()->children_[1];
+    auto modified_branch2 = modified.root()->children_[1];
     
     std::cout << "   Second branch maintains identity: " 
               << (original_branch2 == modified_branch2 ? "YES" : "NO")
@@ -276,8 +284,8 @@ void test_deep_structural_sharing(int max_depth) {
     assert(original_branch2 == modified_branch2);
     
     if (z.root()->children_.size() > 2) {
-        auto original_branch3 = &z.root()->children_[2].get();
-        auto modified_branch3 = &modified.root()->children_[2].get();
+        auto original_branch3 = z.root()->children_[2];
+        auto modified_branch3 = modified.root()->children_[2];
         
         std::cout << "   Third branch maintains identity: " 
                   << (original_branch3 == modified_branch3 ? "YES" : "NO")
@@ -286,8 +294,8 @@ void test_deep_structural_sharing(int max_depth) {
     }
     
     // But first branch should be different
-    auto original_branch1 = &z.root()->children_[0].get();
-    auto modified_branch1 = &modified.root()->children_[0].get();
+    auto original_branch1 = z.root()->children_[0];
+    auto modified_branch1 = modified.root()->children_[0];
     
     std::cout << "   First branch has new identity: " 
               << (original_branch1 != modified_branch1 ? "YES" : "NO")

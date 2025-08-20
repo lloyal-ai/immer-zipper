@@ -2,24 +2,24 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_SERIALIZATION
+// This module is always enabled
 
 #include "../core/zipper.hpp"
 #include "../core/traits.hpp"
+#include <immer/map.hpp>
 #include <unordered_map>
 #include <vector>
 #include <string>
 #include <fstream>
 #include <memory>
 
-#ifdef ZIPPER_WITH_CEREAL
+// Cereal is always used for serialization
 #include <cereal/archives/binary.hpp>
 #include <cereal/archives/json.hpp>
 #include <cereal/types/vector.hpp>
 #include <cereal/types/unordered_map.hpp>
 #include <cereal/types/string.hpp>
 #include <cereal/types/variant.hpp>
-#endif
 
 namespace zipper {
 
@@ -137,7 +137,7 @@ public:
     
     // Save with structural deduplication
     void save(const std::string& path) const {
-#ifdef ZIPPER_WITH_CEREAL
+// Cereal is always used for serialization
         std::ofstream os(path, std::ios::binary);
         cereal::BinaryOutputArchive archive(os);
         
@@ -225,14 +225,11 @@ public:
         archive(crumbs);
         // Archive state (would need traits-based serialization)
         archive(session_id_);
-#else
-        throw std::runtime_error("Serialization requires ZIPPER_WITH_CEREAL");
-#endif
     }
     
     // Load with structural sharing recreation
     static PersistentZipper load(const std::string& path) {
-#ifdef ZIPPER_WITH_CEREAL
+// Cereal is always used for serialization
         std::ifstream is(path, std::ios::binary);
         cereal::BinaryInputArchive archive(is);
         
@@ -264,18 +261,9 @@ public:
             } else {
                 // Default: reconstruct minimal node
                 // User must specialize NodeTraits::deserialize_node for their node type
-                if constexpr (traits::has_id) {
-                    if (!sn.original_node_uid.empty()) {
-                        // Try to set ID if node supports it
-                        node = traits::make_node_with_id(sn.original_node_uid);
-                    } else {
-                        // Create default node
-                        node = node_type{};
-                    }
-                } else {
-                    // Create default node
-                    node = node_type{};
-                }
+                // Create default node - we can't reconstruct with specific ID
+                // The ID will be used for matching during reconstruction
+                node = node_type{};
             }
             
             // Create empty children vector for now
@@ -346,9 +334,6 @@ public:
         }
         
         return result;
-#else
-        throw std::runtime_error("Serialization requires ZIPPER_WITH_CEREAL");
-#endif
     }
 };
 
@@ -520,4 +505,3 @@ struct SerializationTraits<RemuxNodeExample<T>> {
 
 } // namespace zipper
 
-#endif // ZIPPER_WITH_SERIALIZATION

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.14)
 project(immer-zipper VERSION 0.1.0 LANGUAGES CXX)
 
 # ============================================================================
-# Options
+# Options (only for tests/examples/benchmarks, NOT for modules!)
 # ============================================================================
 
 # Only build tests/examples/benchmarks if this is the main project
@@ -15,11 +15,8 @@ else()
     option(ZIPPER_BUILD_EXAMPLES "Build examples" OFF)
     option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
 endif()
-option(ZIPPER_WITH_CONCURRENCY "Enable concurrency module" OFF)
-option(ZIPPER_WITH_SERIALIZATION "Enable serialization module" OFF)
-option(ZIPPER_WITH_SNAPSHOTS "Enable snapshots module" OFF)
-option(ZIPPER_WITH_TRANSIENTS "Enable transients module" OFF)
-option(ZIPPER_WITH_BRANCHING "Enable branching module" OFF)
+
+# NO MORE MODULE FLAGS! Everything is always included.
 
 # ============================================================================
 # Dependencies
@@ -42,6 +39,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(immer)
 
+# ALWAYS include cereal for serialization (no longer optional!)
+FetchContent_Declare(
+    cereal
+    GIT_REPOSITORY https://github.com/USCiLab/cereal.git
+    GIT_TAG v1.3.2
+)
+FetchContent_MakeAvailable(cereal)
+
 # Optional: Catch2 for tests
 if(ZIPPER_BUILD_TESTS)
     FetchContent_Declare(
@@ -50,16 +55,6 @@ if(ZIPPER_BUILD_TESTS)
         GIT_TAG v3.4.0
     )
     FetchContent_MakeAvailable(Catch2)
-endif()
-
-# Optional: cereal for serialization
-if(ZIPPER_WITH_SERIALIZATION)
-    FetchContent_Declare(
-        cereal
-        GIT_REPOSITORY https://github.com/USCiLab/cereal.git
-        GIT_TAG v1.3.2
-    )
-    FetchContent_MakeAvailable(cereal)
 endif()
 
 # Optional: Google Benchmark for performance testing
@@ -75,20 +70,25 @@ if(ZIPPER_BUILD_BENCHMARKS)
 endif()
 
 # ============================================================================
-# Core header-only library (INTERFACE)
+# Single unified library with ALL patterns (INTERFACE)
 # ============================================================================
 
-add_library(immer-zipper-core INTERFACE)
-add_library(immer-zipper::core ALIAS immer-zipper-core)
+add_library(immer-zipper INTERFACE)
+add_library(immer-zipper::immer-zipper ALIAS immer-zipper)
 
-target_include_directories(immer-zipper-core INTERFACE
+target_include_directories(immer-zipper INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(immer-zipper-core INTERFACE immer)
+# Link ALL dependencies (no longer conditional!)
+target_link_libraries(immer-zipper INTERFACE 
+    immer
+    $<BUILD_INTERFACE:cereal>
+)
 
-target_compile_features(immer-zipper-core INTERFACE cxx_std_20)
+# All patterns are always available - no compile definitions needed!
+target_compile_features(immer-zipper INTERFACE cxx_std_20)
 
 # Set C++ standard explicitly for better compatibility
 set(CMAKE_CXX_STANDARD 20)
@@ -96,153 +96,89 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ============================================================================
-# Optional modules as INTERFACE libraries
-# ============================================================================
-
-# Concurrency module
-if(ZIPPER_WITH_CONCURRENCY)
-    add_library(immer-zipper-concurrency INTERFACE)
-    add_library(immer-zipper::concurrency ALIAS immer-zipper-concurrency)
-    
-    target_link_libraries(immer-zipper-concurrency INTERFACE immer-zipper-core)
-    target_compile_definitions(immer-zipper-concurrency INTERFACE ZIPPER_WITH_CONCURRENCY=1)
-endif()
-
-# Serialization module
-if(ZIPPER_WITH_SERIALIZATION)
-    add_library(immer-zipper-serialization INTERFACE)
-    add_library(immer-zipper::serialization ALIAS immer-zipper-serialization)
-    
-    target_link_libraries(immer-zipper-serialization INTERFACE 
-        immer-zipper-core
-        cereal
-    )
-    target_compile_definitions(immer-zipper-serialization INTERFACE 
-        ZIPPER_WITH_SERIALIZATION=1
-        ZIPPER_WITH_CEREAL=1
-    )
-endif()
-
-# Snapshots module
-if(ZIPPER_WITH_SNAPSHOTS)
-    add_library(immer-zipper-snapshots INTERFACE)
-    add_library(immer-zipper::snapshots ALIAS immer-zipper-snapshots)
-    
-    target_link_libraries(immer-zipper-snapshots INTERFACE immer-zipper-core)
-    target_compile_definitions(immer-zipper-snapshots INTERFACE ZIPPER_WITH_SNAPSHOTS=1)
-endif()
-
-# Transients module
-if(ZIPPER_WITH_TRANSIENTS)
-    add_library(immer-zipper-transients INTERFACE)
-    add_library(immer-zipper::transients ALIAS immer-zipper-transients)
-    
-    target_link_libraries(immer-zipper-transients INTERFACE immer-zipper-core)
-    target_compile_definitions(immer-zipper-transients INTERFACE ZIPPER_WITH_TRANSIENTS=1)
-endif()
-
-# Branching module
-if(ZIPPER_WITH_BRANCHING)
-    add_library(immer-zipper-branching INTERFACE)
-    add_library(immer-zipper::branching ALIAS immer-zipper-branching)
-    
-    target_link_libraries(immer-zipper-branching INTERFACE immer-zipper-core)
-    target_compile_definitions(immer-zipper-branching INTERFACE ZIPPER_WITH_BRANCHING=1)
-endif()
-
-# ============================================================================
-# Convenience target with all enabled modules
-# ============================================================================
-
-add_library(immer-zipper-all INTERFACE)
-add_library(immer-zipper::all ALIAS immer-zipper-all)
-
-target_link_libraries(immer-zipper-all INTERFACE immer-zipper-core)
-
-if(ZIPPER_WITH_CONCURRENCY)
-    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-concurrency)
-endif()
-if(ZIPPER_WITH_SERIALIZATION)
-    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-serialization)
-endif()
-if(ZIPPER_WITH_SNAPSHOTS)
-    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-snapshots)
-endif()
-if(ZIPPER_WITH_TRANSIENTS)
-    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-transients)
-endif()
-if(ZIPPER_WITH_BRANCHING)
-    target_link_libraries(immer-zipper-all INTERFACE immer-zipper-branching)
-endif()
-
-# ============================================================================
-# Tests
+# Tests (simplified - no module combinations!)
 # ============================================================================
 
 if(ZIPPER_BUILD_TESTS)
     enable_testing()
     include(CTest)
     
-    # Catch2 unit tests
+    # Single comprehensive test executable
     if(TARGET Catch2::Catch2WithMain)
-        add_executable(zipper_unit_tests
+        add_executable(zipper_tests
+            tests/test_main.cpp
             tests/unit/test_invariants.cpp
         )
-        target_link_libraries(zipper_unit_tests PRIVATE 
-            immer-zipper-core
+        target_link_libraries(zipper_tests PRIVATE 
+            immer-zipper
             Catch2::Catch2WithMain
         )
-        add_test(NAME unit_tests COMMAND zipper_unit_tests)
+        add_test(NAME zipper_tests COMMAND zipper_tests)
     endif()
     
-    # Module tests (standalone)
-    if(ZIPPER_WITH_SERIALIZATION)
-        add_executable(test_serialization tests/modules/test_serialization.cpp)
-        target_compile_definitions(test_serialization PRIVATE ZIPPER_WITH_SERIALIZATION=1)
-        target_link_libraries(test_serialization PRIVATE immer-zipper-serialization)
-        if(TARGET cereal::cereal)
-            target_link_libraries(test_serialization PRIVATE cereal::cereal)
-            target_compile_definitions(test_serialization PRIVATE ZIPPER_WITH_CEREAL=1)
-        endif()
-        add_test(NAME serialization COMMAND test_serialization)
+    # Integration Tests
+    # Smoke test - verifies all patterns are available
+    add_executable(test_integration_smoke tests/integration/test_smoke.cpp)
+    target_link_libraries(test_integration_smoke PRIVATE immer-zipper)
+    add_test(NAME integration_smoke COMMAND test_integration_smoke)
+    
+    # Comprehensive test - verifies patterns work together
+    add_executable(test_integration_comprehensive tests/integration/test_comprehensive.cpp)
+    target_link_libraries(test_integration_comprehensive PRIVATE immer-zipper)
+    add_test(NAME integration_comprehensive COMMAND test_integration_comprehensive)
+    
+    # Session semantics test - verifies shared session handle behavior
+    add_executable(test_session_semantics tests/integration/test_session_semantics.cpp)
+    target_link_libraries(test_session_semantics PRIVATE immer-zipper)
+    add_test(NAME session_semantics COMMAND test_session_semantics)
+    
+    # ImmerZipper Facade comprehensive test
+    add_executable(test_immer_zipper_facade tests/integration/test_immer_zipper_facade.cpp)
+    target_link_libraries(test_immer_zipper_facade PRIVATE immer-zipper)
+    add_test(NAME immer_zipper_facade COMMAND test_immer_zipper_facade)
+    
+    # Batch helpers performance patterns test
+    add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
+    target_link_libraries(test_batch_helpers PRIVATE immer-zipper)
+    add_test(NAME batch_helpers COMMAND test_batch_helpers)
+    
+    # API Contract Test - verifies exact API surface
+    add_executable(test_api_contract tests/api_contract_test.cpp)
+    target_link_libraries(test_api_contract PRIVATE immer-zipper)
+    add_test(NAME api_contract COMMAND test_api_contract)
+    
+    # Legacy smoke test (to be removed)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_test.cpp)
+        add_executable(test_smoke tests/smoke_test.cpp)
+        target_link_libraries(test_smoke PRIVATE immer-zipper)
+        add_test(NAME smoke_test COMMAND test_smoke)
     endif()
     
-    if(ZIPPER_WITH_SNAPSHOTS)
-        add_executable(test_snapshots tests/modules/test_snapshots.cpp)
-        target_compile_definitions(test_snapshots PRIVATE ZIPPER_WITH_SNAPSHOTS=1)
-        target_link_libraries(test_snapshots PRIVATE immer-zipper-snapshots)
-        add_test(NAME snapshots COMMAND test_snapshots)
+    # Legacy all_modules test (to be removed)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_all_modules.cpp)
+        add_executable(test_all_modules tests/integration/test_all_modules.cpp)
+        target_link_libraries(test_all_modules PRIVATE immer-zipper)
+        add_test(NAME all_modules COMMAND test_all_modules)
     endif()
-    
-    # Integration tests
-    add_executable(test_smoke tests/integration/test_smoke.cpp)
-    target_link_libraries(test_smoke PRIVATE immer-zipper-core)
-    add_test(NAME smoke_test COMMAND test_smoke)
-    
-    add_executable(test_all_modules tests/integration/test_all_modules.cpp)
-    target_compile_definitions(test_all_modules PRIVATE
-        ZIPPER_WITH_SERIALIZATION=1
-        ZIPPER_WITH_SNAPSHOTS=1
-        ZIPPER_WITH_TRANSIENTS=1
-        ZIPPER_WITH_CONCURRENCY=1
-        ZIPPER_WITH_BRANCHING=1
-        ZIPPER_MEMORY_THREADSAFE=1
-    )
-    target_link_libraries(test_all_modules PRIVATE immer-zipper-all)
-    if(TARGET cereal::cereal)
-        target_link_libraries(test_all_modules PRIVATE cereal::cereal)
-        target_compile_definitions(test_all_modules PRIVATE ZIPPER_WITH_CEREAL=1)
-    endif()
-    add_test(NAME integration COMMAND test_all_modules)
     
     # Performance tests
     add_executable(test_deep_trees tests/performance/test_deep_trees.cpp)
-    target_link_libraries(test_deep_trees PRIVATE immer-zipper-core)
+    target_link_libraries(test_deep_trees PRIVATE immer-zipper)
     add_test(NAME deep_trees COMMAND test_deep_trees)
     
     add_executable(test_complex_trees tests/performance/test_complex_trees.cpp)
-    target_link_libraries(test_complex_trees PRIVATE immer-zipper-core)
+    target_link_libraries(test_complex_trees PRIVATE immer-zipper)
     add_test(NAME complex_trees COMMAND test_complex_trees)
+    
+    # Benchmark smoke test (only if benchmarks are built)
+    if(ZIPPER_BUILD_BENCHMARKS)
+        add_executable(test_benchmark_smoke tests/integration/test_benchmark_smoke.cpp)
+        target_link_libraries(test_benchmark_smoke PRIVATE immer-zipper)
+        target_compile_features(test_benchmark_smoke PRIVATE cxx_std_17)  # For std::filesystem
+        add_test(NAME benchmark_smoke 
+                 COMMAND test_benchmark_smoke
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
 endif()
 
 # ============================================================================
@@ -251,7 +187,10 @@ endif()
 
 if(ZIPPER_BUILD_EXAMPLES)
     add_executable(minimal_example examples/minimal.cpp)
-    target_link_libraries(minimal_example PRIVATE immer-zipper-core)
+    target_link_libraries(minimal_example PRIVATE immer-zipper)
+    
+    add_executable(facade_example examples/facade_example.cpp)
+    target_link_libraries(facade_example PRIVATE immer-zipper)
 endif()
 
 # ============================================================================
@@ -261,27 +200,31 @@ endif()
 if(ZIPPER_BUILD_BENCHMARKS)
     # Navigation benchmarks
     add_executable(bench_navigation bench/bench_navigation.cpp)
-    target_link_libraries(bench_navigation PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_navigation PRIVATE immer-zipper benchmark::benchmark)
     
     # Modification benchmarks
     add_executable(bench_modifications bench/bench_modifications.cpp)
-    target_link_libraries(bench_modifications PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_modifications PRIVATE immer-zipper benchmark::benchmark)
     
     # Structural sharing benchmarks
     add_executable(bench_structural bench/bench_structural.cpp)
-    target_link_libraries(bench_structural PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_structural PRIVATE immer-zipper benchmark::benchmark)
     
     # Depth performance benchmarks
     add_executable(bench_depth bench/bench_depth.cpp)
-    target_link_libraries(bench_depth PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_depth PRIVATE immer-zipper benchmark::benchmark)
     
     # Complex tree benchmarks
     add_executable(bench_complex bench/bench_complex.cpp)
-    target_link_libraries(bench_complex PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_complex PRIVATE immer-zipper benchmark::benchmark)
     
     # Main benchmark suite
     add_executable(bench_main bench/bench_main.cpp)
-    target_link_libraries(bench_main PRIVATE immer-zipper-core benchmark::benchmark)
+    target_link_libraries(bench_main PRIVATE immer-zipper benchmark::benchmark)
+    
+    # Facade benchmark suite
+    add_executable(bench_facade bench/bench_facade.cpp)
+    target_link_libraries(bench_facade PRIVATE immer-zipper benchmark::benchmark)
 endif()
 
 # ============================================================================
@@ -296,31 +239,11 @@ install(DIRECTORY include/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
-# Install targets
-install(TARGETS 
-    immer-zipper-core
+# Install target
+install(TARGETS immer-zipper
     EXPORT immer-zipper-targets
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
-
-# Install optional targets if they exist
-if(TARGET immer-zipper-concurrency)
-    install(TARGETS immer-zipper-concurrency EXPORT immer-zipper-targets)
-endif()
-# Note: Don't install serialization target if it depends on cereal
-# as cereal is not exported. Users should handle cereal dependency themselves.
-if(TARGET immer-zipper-serialization AND NOT TARGET cereal::cereal)
-    install(TARGETS immer-zipper-serialization EXPORT immer-zipper-targets)
-endif()
-if(TARGET immer-zipper-snapshots)
-    install(TARGETS immer-zipper-snapshots EXPORT immer-zipper-targets)
-endif()
-if(TARGET immer-zipper-transients)
-    install(TARGETS immer-zipper-transients EXPORT immer-zipper-targets)
-endif()
-if(TARGET immer-zipper-branching)
-    install(TARGETS immer-zipper-branching EXPORT immer-zipper-targets)
-endif()
 
 # Export targets
 install(EXPORT immer-zipper-targets

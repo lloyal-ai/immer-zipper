@@ -24,6 +24,14 @@ struct BenchNode {
     BenchNode with_children(immer::vector<immer::box<BenchNode>> ch) const {
         return BenchNode{id, value, label, std::move(ch)};
     }
+    
+    bool operator==(const BenchNode& other) const {
+        return id == other.id && value == other.value && 
+               label == other.label && children_ == other.children_;
+    }
+    bool operator!=(const BenchNode& other) const {
+        return !(*this == other);
+    }
 };
 
 template<>

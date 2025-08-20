@@ -2,7 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 
-#if ZIPPER_WITH_BRANCHING
+// This module is always enabled
 
 #include "../core/zipper.hpp"
 #include "../core/history.hpp"
@@ -608,4 +608,3 @@ BranchingZipper<Zipper> make_branching(const Zipper& z) {
 
 } // namespace zipper
 
-#endif // ZIPPER_WITH_BRANCHING
