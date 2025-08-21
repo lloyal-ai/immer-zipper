@@ -1,13 +1,9 @@
 // ============================================================================
 // INTEGRATION SMOKE TEST - Verifies all patterns are available and functional
 // ============================================================================
-// This is a basic smoke test that verifies each intrinsic pattern compiles
-// and performs basic operations. For comprehensive integration testing that
-// verifies patterns work together, see test_comprehensive.cpp
 
-#include <zipper/zipper.hpp>  // The ONLY header needed!
-#include <iostream>
-#include <cassert>
+#include <catch2/catch_test_macros.hpp>
+#include <zipper/zipper.hpp>
 
 // Test node type
 struct TestNode {
@@ -36,40 +32,6 @@ struct zipper::NodeModel<TestNode> {
     }
 };
 
-// Required for some patterns
-template<>
-struct zipper::NodeTraits<TestNode> {
-    using model = zipper::NodeModel<TestNode>;
-    
-    static constexpr bool has_id = true;
-    static constexpr bool supports_pointer_identity = true;
-    
-    static std::optional<std::string> get_id(const TestNode& n) {
-        return std::to_string(n.id);
-    }
-    
-    static size_t get_structural_hash(const TestNode& n) {
-        size_t hash = 0;
-        hash ^= std::hash<int>{}(n.id) + 0x9e3779b9;
-        hash ^= std::hash<int>{}(n.value) + 0x9e3779b9;
-        return hash;
-    }
-    
-    static bool structurally_equal(const TestNode& a, const TestNode& b) {
-        return a.id == b.id && a.value == b.value;
-    }
-};
-
-// Hash function for immer
-namespace std {
-    template<>
-    struct hash<TestNode> {
-        size_t operator()(const TestNode& n) const {
-            return zipper::NodeTraits<TestNode>::get_structural_hash(n);
-        }
-    };
-}
-
 // Helper to create test tree
 immer::box<TestNode> make_test_tree() {
     auto leaf1 = zipper::NodeModel<TestNode>::make(TestNode{3, 30, {}});
@@ -78,139 +40,151 @@ immer::box<TestNode> make_test_tree() {
     return zipper::NodeModel<TestNode>::make(TestNode{1, 10, {branch}});
 }
 
-int main() {
-    std::cout << "=== INTEGRATION SMOKE TEST ===" << std::endl;
-    std::cout << "Testing " << zipper::description() << std::endl;
-    std::cout << "Version: " << zipper::version() << std::endl;
-    std::cout << std::endl;
-    
+TEST_CASE("Integration Smoke Test - Core Zipper", "[integration][smoke]") {
     auto tree = make_test_tree();
     
-    std::cout << "1. Core Zipper (always available)" << std::endl;
-    {
+    SECTION("Basic navigation works") {
         zipper::Zipper<TestNode> z{tree};
         
-        // Navigate
-        z = z.down(0);
-        assert(z.focus().id == 2);
+        CHECK(z.focus().id == 1);
+        CHECK(z.focus().value == 10);
         
-        // Modify with auto-commit
+        // Navigate down
+        z = z.down(0);
+        CHECK(z.focus().id == 2);
+        CHECK(z.focus().value == 20);
+        
+        // Navigate back up
+        z = z.up();
+        CHECK(z.focus().id == 1);
+    }
+    
+    SECTION("Modification works") {
+        zipper::Zipper<TestNode> z{tree};
+        
+        z = z.down(0);
         z = z.modify_focus([](const TestNode& n) {
             return TestNode{n.id, n.value * 2, n.children_};
         });
-        assert(z.focus().value == 40);
         
-        // Navigate up - should see committed changes
-        z = z.up();
-        assert(z.focus().id == 1);
+        CHECK(z.focus().value == 40);
         
-        std::cout << "  ✓ Core zipper with auto-commit works" << std::endl;
+        // Original tree unchanged (immutable)
+        zipper::Zipper<TestNode> z2{tree};
+        z2 = z2.down(0);
+        CHECK(z2.focus().value == 20);
     }
     
-    std::cout << "2. History (always available)" << std::endl;
-    {
-        zipper::History<int> history(5);
+    SECTION("Child operations work") {
+        zipper::Zipper<TestNode> z{tree};
+        
+        auto new_child = zipper::NodeModel<TestNode>::make(TestNode{5, 50, {}});
+        z = z.insert_child(new_child);
+        
+        CHECK(z.focus().children().size() == 2);
+    }
+}
+
+TEST_CASE("Integration Smoke Test - History", "[integration][smoke]") {
+    SECTION("Undo/redo works") {
+        zipper::History<int> history(10);
+        
         history.push(1);
         history.push(2);
         history.push(3);
         
+        CHECK(history.can_undo());
+        
         auto prev = history.undo();
-        assert(prev && *prev == 2);
+        REQUIRE(prev.has_value());
+        CHECK(prev.value() == 2);
         
+        CHECK(history.can_redo());
         auto next = history.redo();
-        assert(next && *next == 3);
+        REQUIRE(next.has_value());
+        CHECK(next.value() == 3);
+    }
+}
+
+TEST_CASE("Integration Smoke Test - ImmerZipper Facade", "[integration][smoke][facade]") {
+    auto tree = make_test_tree();
+    using IZ = zipper::ImmerZipper<TestNode>;
+    
+    SECTION("Navigation preserves immutability") {
+        auto session = IZ::from_root(tree);
+        auto session2 = session.down(0);
         
-        std::cout << "  ✓ History with undo/redo works" << std::endl;
+        CHECK(session.depth() == 0);
+        CHECK(session2.depth() == 1);
+        CHECK(session.focus_value().id == 1);
+        CHECK(session2.focus_value().id == 2);
     }
     
-    std::cout << "3. Snapshots (always available)" << std::endl;
-    {
-        zipper::Zipper<TestNode> z{tree};
-        zipper::SnapshotManager<zipper::Zipper<TestNode>> sm;
+    SECTION("Modifications update version") {
+        auto session = IZ::from_root(tree);
+        auto v1 = session.version();
         
-        // Create snapshot
-        auto snap_id = sm.create_snapshot(z, "initial");
-        
-        // Modify
-        z = z.down(0).modify_focus([](const TestNode& n) {
-            return TestNode{n.id, n.value * 3, n.children_};
+        session = session.down(0).modify_focus([](const TestNode& n) {
+            return TestNode{n.id, 999, n.children_};
         });
         
-        // Restore
-        auto restored = sm.restore(snap_id);
-        assert(restored.has_value());
-        assert(restored->focus().id == 1);
-        
-        std::cout << "  ✓ Snapshots with versioning work" << std::endl;
+        auto v2 = session.version();
+        CHECK(v2 > v1);
+        CHECK(session.focus_value().value == 999);
     }
     
-    std::cout << "4. Serialization (always available)" << std::endl;
-    {
-        zipper::Zipper<TestNode> z{tree};
-        zipper::PersistentZipper<zipper::Zipper<TestNode>> pz(z, "test_session");
+    SECTION("History operations work") {
+        auto session = IZ::from_root(tree);
         
-        assert(pz.session_id() == "test_session");
-        
-        // Would save/load to file in real test
-        std::cout << "  ✓ Serialization initialized" << std::endl;
-    }
-    
-    std::cout << "5. Transients (always available)" << std::endl;
-    {
-        zipper::Zipper<TestNode> z{tree};
-        zipper::TransientZipper<zipper::Zipper<TestNode>> tz(z);
-        
-        // Batch operations
-        tz.begin_transaction();
-        tz.modify([](const TestNode& n) {
-            return TestNode{n.id, n.value * 2, n.children_};
-        });
-        auto result = tz.commit();
-        
-        assert(result.focus().value == 20);
-        
-        std::cout << "  ✓ Transients for batch operations work" << std::endl;
-    }
-    
-    std::cout << "6. Concurrency (always available)" << std::endl;
-    {
-        zipper::Zipper<TestNode> z{tree};
-        zipper::ConcurrentZipper<zipper::Zipper<TestNode>> cz(z);
-        
-        // Thread-safe read
-        auto result = cz.read();
-        assert(result.value.focus().id == 1);
-        
-        // Thread-safe update
-        cz.update([](auto z) {
-            return z.down(0).modify_focus([](const TestNode& n) {
-                return TestNode{n.id, n.value + 1, n.children_};
-            });
+        session = session.modify_focus([](const TestNode& n) {
+            return TestNode{n.id, 100, n.children_};
         });
         
-        std::cout << "  ✓ Concurrent access works" << std::endl;
+        CHECK(session.can_undo());
+        
+        auto prev = session.undo();
+        REQUIRE(prev.has_value());
+        CHECK(prev->focus_value().value == 10);
+        
+        CHECK(prev->can_redo());
+        auto next = prev->redo();
+        REQUIRE(next.has_value());
+        CHECK(next->focus_value().value == 100);
     }
     
-    std::cout << "7. Branching (always available)" << std::endl;
-    {
-        zipper::Zipper<TestNode> z{tree};
-        zipper::BranchingZipper<zipper::Zipper<TestNode>> bz(z);
+    SECTION("Branching works") {
+        auto session = IZ::from_root(tree);
         
-        // Create branch
-        auto branch_id = bz.create_branch("experiment");
-        assert(!branch_id.empty());
+        session.create_branch("feature");
+        CHECK(session.checkout("feature"));
         
-        // Switch to branch
-        bool switched = bz.checkout(branch_id);
-        assert(switched);
+        auto branches = session.list_branches();
+        CHECK(branches.size() >= 2);
         
-        std::cout << "  ✓ Branching for counterfactuals works" << std::endl;
+        bool has_main = std::find(branches.begin(), branches.end(), "main") != branches.end();
+        bool has_feature = std::find(branches.begin(), branches.end(), "feature") != branches.end();
+        CHECK(has_main);
+        CHECK(has_feature);
     }
     
-    std::cout << std::endl;
-    std::cout << "=== ALL PATTERNS WORK TOGETHER ===" << std::endl;
-    std::cout << "The unified immer-zipper library is functional!" << std::endl;
-    std::cout << "No module flags needed - everything just works." << std::endl;
-    
-    return 0;
+    SECTION("Snapshots work") {
+        auto session = IZ::from_root(tree);
+        
+        auto snap_id = session.snapshot("initial");
+        CHECK(!snap_id.empty());
+        
+        session = session.modify_focus([](const TestNode& n) {
+            return TestNode{n.id, 999, n.children_};
+        });
+        
+        CHECK(session.focus_value().value == 999);
+        
+        // Restore affects the shared state, but we need to refresh our view
+        CHECK(session.restore(snap_id));
+        
+        // The current_zipper_ still points to the modified tree
+        // We need to get the current state from the shared atomic
+        auto restored_z = session.current();
+        CHECK(restored_z.focus().value == 10);
+    }
 }

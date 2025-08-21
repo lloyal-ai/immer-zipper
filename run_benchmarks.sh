@@ -4,11 +4,12 @@
 # Usage: ./run_benchmarks.sh [options]
 #
 # Options:
-#   --quick     Run quick benchmarks only  
-#   --json      Output results in JSON format
-#   --csv       Output results in CSV format
-#   --filter    Run specific benchmark pattern (e.g., --filter="*Navigation*")
-#   --compare   Compare against baseline (requires baseline.json)
+#   --quick         Run quick benchmarks only  
+#   --json          Output results in JSON format
+#   --csv           Output results in CSV format
+#   --filter        Run specific benchmark pattern (e.g., --filter="*Navigation*")
+#   --compare       Compare against baseline (requires baseline.json)
+#   --structural    Run structural equality optimization benchmarks
 
 set -e
 
@@ -23,6 +24,7 @@ BUILD_DIR="build"
 BENCHMARK_ARGS=""
 OUTPUT_FORMAT=""
 FILTER=""
+STRUCTURAL_MODE=0
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -48,6 +50,10 @@ while [[ $# -gt 0 ]]; do
             COMPARE_MODE=1
             shift
             ;;
+        --structural)
+            STRUCTURAL_MODE=1
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
             exit 1
@@ -69,7 +75,7 @@ echo -e "${GREEN}Building benchmarks...${NC}"
 cd "$BUILD_DIR"
 cmake -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON ..
 # Build all benchmark executables
-make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main bench_navigation bench_modifications bench_facade
+make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main bench_navigation bench_modifications bench_facade bench_structural_equality
 
 # Check if executable exists
 if [ ! -f "bench_main" ]; then
@@ -112,18 +118,27 @@ echo ""
 echo -e "${GREEN}Running benchmarks...${NC}"
 echo ""
 
+# Choose which benchmark executable to run
+if [ "$STRUCTURAL_MODE" = "1" ]; then
+    BENCH_EXEC="./bench_structural_equality"
+    echo -e "${YELLOW}Running structural equality optimization benchmarks...${NC}"
+    echo ""
+else
+    BENCH_EXEC="./bench_main"
+fi
+
 # Set output file based on format
 if [ "$OUTPUT_FORMAT" = "json" ]; then
     OUTPUT_FILE="benchmark_results_$(date +%Y%m%d_%H%M%S).json"
-    ./bench_main $BENCHMARK_ARGS --benchmark_format=json > "$OUTPUT_FILE"
+    $BENCH_EXEC $BENCHMARK_ARGS --benchmark_format=json > "$OUTPUT_FILE"
     echo -e "${GREEN}Results saved to: $BUILD_DIR/$OUTPUT_FILE${NC}"
 elif [ "$OUTPUT_FORMAT" = "csv" ]; then
     OUTPUT_FILE="benchmark_results_$(date +%Y%m%d_%H%M%S).csv"
-    ./bench_main $BENCHMARK_ARGS --benchmark_format=csv > "$OUTPUT_FILE"
+    $BENCH_EXEC $BENCHMARK_ARGS --benchmark_format=csv > "$OUTPUT_FILE"
     echo -e "${GREEN}Results saved to: $BUILD_DIR/$OUTPUT_FILE${NC}"
 else
     # Console output with color
-    ./bench_main $BENCHMARK_ARGS --benchmark_format=console --benchmark_color=true
+    $BENCH_EXEC $BENCHMARK_ARGS --benchmark_format=console --benchmark_color=true
 fi
 
 # Compare mode
@@ -147,17 +162,34 @@ echo -e "${GREEN}Benchmark complete!${NC}"
 echo ""
 echo "=== Quick Performance Summary ==="
 echo ""
-echo "Navigation (Linear Trees):"
-./bench_main --benchmark_filter="BM_Navigate.*Linear.*1000$" --benchmark_format=console 2>/dev/null | grep "BM_Navigate" | head -3 || true
 
-echo ""
-echo "Navigation (Binary Trees):"
-./bench_main --benchmark_filter="BM_Navigate.*Binary.*20$" --benchmark_format=console 2>/dev/null | grep "BM_Navigate" | head -3 || true
-
-echo ""
-echo "Modifications:"
-./bench_main --benchmark_filter="BM_Modify.*Safe" --benchmark_format=console 2>/dev/null | grep "BM_Modify" | head -3 || true
+if [ "$STRUCTURAL_MODE" = "1" ]; then
+    # Structural equality bug fix validation summary
+    echo "No-Op Detection Performance (Depth 20):"
+    ./bench_structural_equality --benchmark_filter="BM_NoOp.*20$" --benchmark_format=console 2>/dev/null | grep "BM_NoOp" | head -2 || true
+    
+    echo ""
+    echo "Deep Tree No-Ops (Depth 1000):"
+    ./bench_structural_equality --benchmark_filter="BM_DeepNoOp.*1000$" --benchmark_format=console 2>/dev/null | grep "BM_DeepNoOp" | head -2 || true
+    
+    echo ""
+    echo "Mixed Workload (50% no-ops):"
+    ./bench_structural_equality --benchmark_filter="BM_MixedOperations.*/10/50$" --benchmark_format=console 2>/dev/null | grep "BM_MixedOperations" | head -2 || true
+else
+    # Regular benchmark summary
+    echo "Navigation (Linear Trees):"
+    ./bench_main --benchmark_filter="BM_Navigate.*Linear.*1000$" --benchmark_format=console 2>/dev/null | grep "BM_Navigate" | head -3 || true
+    
+    echo ""
+    echo "Navigation (Binary Trees):"
+    ./bench_main --benchmark_filter="BM_Navigate.*Binary.*20$" --benchmark_format=console 2>/dev/null | grep "BM_Navigate" | head -3 || true
+    
+    echo ""
+    echo "Modifications:"
+    ./bench_main --benchmark_filter="BM_Modify.*Safe" --benchmark_format=console 2>/dev/null | grep "BM_Modify" | head -3 || true
+fi
 
 echo ""
 echo "For detailed results, run with --json or --csv option"
 echo "For full test suite including stress tests, run without --quick"
+echo "To run structural equality benchmarks, use --structural"

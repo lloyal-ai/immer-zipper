@@ -10,10 +10,12 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     option(ZIPPER_BUILD_TESTS "Build tests" ON)
     option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
     option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
+    option(ZIPPER_ENABLE_COVERAGE "Enable code coverage reporting" OFF)
 else()
     option(ZIPPER_BUILD_TESTS "Build tests" OFF)
     option(ZIPPER_BUILD_EXAMPLES "Build examples" OFF)
     option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
+    option(ZIPPER_ENABLE_COVERAGE "Enable code coverage reporting" OFF)
 endif()
 
 # NO MORE MODULE FLAGS! Everything is always included.
@@ -96,6 +98,43 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ============================================================================
+# Coverage Configuration
+# ============================================================================
+
+if(ZIPPER_ENABLE_COVERAGE)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(STATUS "Enabling code coverage reporting")
+        
+        # Add coverage flags
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --coverage -g -O0")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} --coverage -g -O0")
+        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --coverage")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} --coverage")
+        
+        # Find required tools
+        find_program(LCOV lcov)
+        find_program(GENHTML genhtml)
+        
+        if(LCOV AND GENHTML)
+            # Add custom target for coverage report
+            add_custom_target(coverage
+                COMMAND ${LCOV} --directory . --zerocounters
+                COMMAND ctest --output-on-failure
+                COMMAND ${LCOV} --directory . --capture --output-file coverage.info
+                COMMAND ${LCOV} --remove coverage.info '/usr/*' '*/build/_deps/*' --output-file coverage.info
+                COMMAND ${GENHTML} coverage.info --output-directory coverage_report
+                WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                COMMENT "Generating coverage report in ${CMAKE_BINARY_DIR}/coverage_report"
+            )
+        else()
+            message(WARNING "lcov/genhtml not found - coverage reports will not be available")
+        endif()
+    else()
+        message(WARNING "Coverage is only supported with GCC or Clang")
+    endif()
+endif()
+
+# ============================================================================
 # Tests (simplified - no module combinations!)
 # ============================================================================
 
@@ -114,13 +153,18 @@ if(ZIPPER_BUILD_TESTS)
             Catch2::Catch2WithMain
         )
         add_test(NAME zipper_tests COMMAND zipper_tests)
+        set_tests_properties(zipper_tests PROPERTIES LABELS "unit;catch2")
     endif()
     
     # Integration Tests
     # Smoke test - verifies all patterns are available
     add_executable(test_integration_smoke tests/integration/test_smoke.cpp)
-    target_link_libraries(test_integration_smoke PRIVATE immer-zipper)
+    target_link_libraries(test_integration_smoke PRIVATE 
+        immer-zipper
+        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
+    )
     add_test(NAME integration_smoke COMMAND test_integration_smoke)
+    set_tests_properties(integration_smoke PROPERTIES LABELS "integration;smoke;catch2")
     
     # Comprehensive test - OUTDATED API (TransientZipper/BranchingZipper navigation)
     # add_executable(test_integration_comprehensive tests/integration/test_comprehensive.cpp)
@@ -134,25 +178,35 @@ if(ZIPPER_BUILD_TESTS)
     
     # ImmerZipper Facade comprehensive test
     add_executable(test_immer_zipper_facade tests/integration/test_immer_zipper_facade.cpp)
-    target_link_libraries(test_immer_zipper_facade PRIVATE immer-zipper)
+    target_link_libraries(test_immer_zipper_facade PRIVATE 
+        immer-zipper
+        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
+    )
     add_test(NAME immer_zipper_facade COMMAND test_immer_zipper_facade)
+    set_tests_properties(immer_zipper_facade PROPERTIES LABELS "integration;facade;catch2")
     
     
     # Batch helpers performance patterns test
     add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
-    target_link_libraries(test_batch_helpers PRIVATE immer-zipper)
+    target_link_libraries(test_batch_helpers PRIVATE 
+        immer-zipper
+        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
+    )
     add_test(NAME batch_helpers COMMAND test_batch_helpers)
+    set_tests_properties(batch_helpers PROPERTIES LABELS "integration;performance;catch2")
     
     # API Contract Test - verifies exact API surface
     add_executable(test_api_contract tests/api_contract_test.cpp)
     target_link_libraries(test_api_contract PRIVATE immer-zipper)
     add_test(NAME api_contract COMMAND test_api_contract)
+    set_tests_properties(api_contract PROPERTIES LABELS "unit;contract")
     
     # Legacy smoke test (to be removed)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_test.cpp)
         add_executable(test_smoke tests/smoke_test.cpp)
         target_link_libraries(test_smoke PRIVATE immer-zipper)
         add_test(NAME smoke_test COMMAND test_smoke)
+        set_tests_properties(smoke_test PROPERTIES LABELS "smoke")
     endif()
     
     # Legacy all_modules test (to be removed)
@@ -160,16 +214,19 @@ if(ZIPPER_BUILD_TESTS)
         add_executable(test_all_modules tests/integration/test_all_modules.cpp)
         target_link_libraries(test_all_modules PRIVATE immer-zipper)
         add_test(NAME all_modules COMMAND test_all_modules)
+        set_tests_properties(all_modules PROPERTIES LABELS "integration;comprehensive")
     endif()
     
     # Performance tests
     add_executable(test_deep_trees tests/performance/test_deep_trees.cpp)
     target_link_libraries(test_deep_trees PRIVATE immer-zipper)
     add_test(NAME deep_trees COMMAND test_deep_trees)
+    set_tests_properties(deep_trees PROPERTIES LABELS "performance")
     
     add_executable(test_complex_trees tests/performance/test_complex_trees.cpp)
     target_link_libraries(test_complex_trees PRIVATE immer-zipper)
     add_test(NAME complex_trees COMMAND test_complex_trees)
+    set_tests_properties(complex_trees PROPERTIES LABELS "performance")
     
     # Benchmark smoke test (only if benchmarks are built)
     if(ZIPPER_BUILD_BENCHMARKS)
@@ -179,6 +236,7 @@ if(ZIPPER_BUILD_TESTS)
         add_test(NAME benchmark_smoke 
                  COMMAND test_benchmark_smoke
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(benchmark_smoke PROPERTIES LABELS "benchmark;smoke")
     endif()
 endif()
 
@@ -226,6 +284,10 @@ if(ZIPPER_BUILD_BENCHMARKS)
     # Facade benchmark suite
     add_executable(bench_facade bench/bench_facade.cpp)
     target_link_libraries(bench_facade PRIVATE immer-zipper benchmark::benchmark)
+    
+    # Structural equality optimization benchmarks
+    add_executable(bench_structural_equality bench/bench_structural_equality.cpp)
+    target_link_libraries(bench_structural_equality PRIVATE immer-zipper benchmark::benchmark)
 endif()
 
 # ============================================================================

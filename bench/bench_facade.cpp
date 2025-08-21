@@ -2,7 +2,7 @@
 // Tests: Session semantics, fork operations, version tracking, structural equality
 
 #include <benchmark/benchmark.h>
-#include <zipper/zipper.hpp>
+#include <zipper/facade/immer_zipper.hpp>  // Use full ImmerZipper facade
 #include <random>
 #include <thread>
 #include <chrono>
@@ -70,8 +70,9 @@ struct NodeTraits<FacadeNode> {
 };
 }
 
+// Use the full ImmerZipper facade from immer_zipper.hpp which has all methods
+// Note: ImmutableImmerZipper doesn't have version(), share(), etc.
 using IZ = zipper::ImmerZipper<FacadeNode>;
-using IZSession = zipper::IZSession<FacadeNode>;  // Alias for clarity
 
 // ============================================================================
 // Tree Builders

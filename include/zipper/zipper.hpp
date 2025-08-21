@@ -34,9 +34,24 @@
 // Need to include variant for std::monostate
 #include <variant>
 
-// Unified facade for simplified usage
-// This provides a single handle with all functionality in one object
-#include "facade/immer_zipper.hpp"
+// ============================================================================
+// Facade Pattern - Two Modes for Different Use Cases
+// ============================================================================
+// ImmutableImmerZipper (default): Simple, immutable semantics - every operation
+//                                  returns a new instance, no shared state
+// SharedImmerZipper (opt-in): Collaborative editing - multiple handles share
+//                             the same state, changes visible across handles
+//
+// Choose based on your needs:
+// - Use ImmutableImmerZipper (ImmerZipper alias) for most cases
+// - Use SharedImmerZipper when you need shared/collaborative semantics
+
+#include "facade/immutable_immer_zipper.hpp"
+#include "facade/shared_immer_zipper.hpp"
+
+// Old ImmerZipper is now deprecated - use ImmutableImmerZipper or SharedImmerZipper
+// Keeping the include for now but it should not be used
+// #include "facade/immer_zipper.hpp"  // DEPRECATED
 
 // Performance helpers for batch operations and value-mode blocks
 // Use these for tight loops and performance-critical code

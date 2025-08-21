@@ -12,6 +12,8 @@
 #include <cassert>
 #include <variant>
 #include <algorithm>
+#include <functional>
+#include <concepts>
 
 namespace zipper {
 
@@ -160,10 +162,51 @@ public:
         return with_focus(updated);
     }
 
-    // Apply function to focus - O(depth)
+    // Apply function to focus - O(depth) if changed, O(1) if no-op
     template<class Fn>
     Zipper modify_focus(Fn&& f) const { 
-        return with_focus(std::forward<Fn>(f)(HA::deref(focus_))); 
+        const Node& old_node = HA::deref(focus_);
+        Node new_node = std::invoke(std::forward<Fn>(f), old_node);
+        
+        // Short-circuit if no actual change (structural equality optimization)
+        if constexpr (requires { traits_type::has_structural_equality; }) {
+            if constexpr (traits_type::has_structural_equality) {
+                if (traits_type::structurally_equal(old_node, new_node)) {
+                    return *this;  // NO-OP: return unchanged zipper
+                }
+            }
+        } else if constexpr (requires (const Node& a, const Node& b) { 
+            { a == b } -> std::convertible_to<bool>; 
+        }) {
+            // Fallback to operator== if available
+            if (old_node == new_node) {
+                return *this;  // NO-OP: return unchanged zipper
+            }
+        }
+        
+        return with_focus(std::move(new_node));
+    }
+    
+    // Replace focus with new value - O(depth) if changed, O(1) if no-op
+    Zipper replace_focus(const Node& new_node) const {
+        const Node& old_node = HA::deref(focus_);
+        
+        // Short-circuit if no actual change
+        if constexpr (requires { traits_type::has_structural_equality; }) {
+            if constexpr (traits_type::has_structural_equality) {
+                if (traits_type::structurally_equal(old_node, new_node)) {
+                    return *this;  // NO-OP
+                }
+            }
+        } else if constexpr (requires (const Node& a, const Node& b) { 
+            { a == b } -> std::convertible_to<bool>; 
+        }) {
+            if (old_node == new_node) {
+                return *this;
+            }
+        }
+        
+        return with_focus(new_node);
     }
 
     // --------- State (no rebuild) ---------
