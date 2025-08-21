@@ -1,19 +1,29 @@
 #pragma once
 
 #include "../core/zipper_config.hpp"
-
-// This module is always enabled
-
 #include "../core/zipper.hpp"
 #include <immer/vector_transient.hpp>
+#include <immer/detail/util.hpp>
 #include <functional>
 #include <vector>
 #include <variant>
+#include <optional>
+#include <memory>
 
 namespace zipper {
 
 // ============================================================================
-// Pattern 5: Batch Operations with Transients
+// TransientZipper v2: Dual Implementation Strategy
+// ============================================================================
+// 
+// This implementation fixes the critical flaw in v1 where flush_transient()
+// was called on every navigation, defeating the purpose of transients.
+//
+// Two internal strategies:
+// 1. LeafPatchImpl: Ultra-light overlay for append-only operations (hot path)
+// 2. SpineTxnImpl: Full navigation with spine tracking (boundary walking)
+//
+// Automatically promotes from LeafPatch to SpineTxn when navigation is needed.
 // ============================================================================
 
 template<typename Zipper>
@@ -25,408 +35,633 @@ public:
     using traits_type = typename Zipper::traits_type;
     using children_type = typename NodeModel<node_type>::children_type;
     
-    // Operation types for batch processing
-    struct NavigateOp {
-        enum Type { Down, Up, Right, Left, ToRoot } type;
-        size_t index = 0;  // For Down operation
+    enum class Mode {
+        LeafPatch,   // Lightweight overlay for hot path
+        SpineTxn     // Full navigation support
     };
-    
-    struct ModifyOp {
-        std::function<node_type(const node_type&)> transform;
-    };
-    
-    struct InsertChildOp {
-        handle child;
-        std::optional<size_t> index;  // nullopt = append
-    };
-    
-    struct RemoveChildOp {
-        size_t index;
-    };
-    
-    struct ReplaceChildrenOp {
-        children_type new_children;
-    };
-    
-    using Operation = std::variant<
-        NavigateOp,
-        ModifyOp,
-        InsertChildOp,
-        RemoveChildOp,
-        ReplaceChildrenOp
-    >;
     
 private:
-    Zipper zipper_;
-    bool in_transaction_ = false;
+    // Forward declarations of internal implementations
+    class LeafPatchImpl;
+    class SpineTxnImpl;
     
-    // Transient state during batch operations
-    struct TransientState {
-        // Current focus and its transient children
-        node_type transient_focus;
-        typename children_type::transient_type transient_children;
+    // ========================================================================
+    // LeafPatchImpl: Ultra-lightweight overlay for micro-beam hot path
+    // ========================================================================
+    class LeafPatchImpl {
+    private:
+        Zipper base_zipper_;
+        std::vector<handle> appended_children_;  // Appended tokens
+        std::optional<node_type> modified_focus_;  // Modified focus node
+        bool dirty_ = false;
         
-        // Modified ancestors that need rebuilding
-        std::vector<std::pair<handle, typename children_type::transient_type>> transient_ancestors;
+    public:
+        explicit LeafPatchImpl(const Zipper& z) 
+            : base_zipper_(z) {}
         
-        // Track if we've made any actual modifications
-        bool modified = false;
+        // O(1) append - no rebuild, just record
+        void append_child(const handle& child) {
+            appended_children_.push_back(child);
+            dirty_ = true;
+        }
+        
+        // O(1) modify - just store the modification
+        void modify_focus(std::function<node_type(const node_type&)> f) {
+            if (modified_focus_) {
+                modified_focus_ = f(*modified_focus_);
+            } else {
+                modified_focus_ = f(base_zipper_.focus());
+            }
+            dirty_ = true;
+        }
+        
+        // Insert at specific position
+        void insert_child(const handle& child, std::optional<size_t> index) {
+            if (!index) {
+                append_child(child);
+            } else {
+                // For insert at position, we need to promote to SpineTxn
+                throw std::runtime_error("Insert at position requires SpineTxn mode");
+            }
+        }
+        
+        // Remove child - requires SpineTxn
+        void remove_child(size_t) {
+            throw std::runtime_error("Remove requires SpineTxn mode");
+        }
+        
+        // Virtual view of focus for validators
+        node_type focus() const {
+            if (modified_focus_) {
+                return *modified_focus_;
+            }
+            return base_zipper_.focus();
+        }
+        
+        // Virtual view of children for validators (lazy concatenation)
+        children_type children() const {
+            auto base_children = focus().children();
+            if (appended_children_.empty()) {
+                return base_children;
+            }
+            
+            // Build concatenated view
+            auto result = base_children;
+            for (const auto& child : appended_children_) {
+                result = result.push_back(child);
+            }
+            return result;
+        }
+        
+        // Check if modified
+        bool is_dirty() const {
+            return dirty_;
+        }
+        
+        // Commit - single rebuild for winner
+        Zipper commit() {
+            if (!dirty_) {
+                return base_zipper_;
+            }
+            
+            // Build new children with appended tokens
+            auto new_children = base_zipper_.focus().children();
+            for (const auto& child : appended_children_) {
+                new_children = new_children.push_back(child);
+            }
+            
+            // Apply focus modification if any
+            node_type new_focus;
+            if (modified_focus_) {
+                new_focus = modified_focus_->with_children(new_children);
+            } else {
+                new_focus = base_zipper_.focus().with_children(new_children);
+            }
+            
+            // Single rebuild via with_focus
+            return base_zipper_.with_focus(new_focus);
+        }
+        
+        // Rollback - just discard changes
+        void rollback() {
+            appended_children_.clear();
+            modified_focus_.reset();
+            dirty_ = false;
+        }
+        
+        // Get base zipper for promotion
+        const Zipper& base() const { return base_zipper_; }
+        const std::vector<handle>& appended() const { return appended_children_; }
+        const std::optional<node_type>& modified() const { return modified_focus_; }
     };
     
-    std::optional<TransientState> transient_;
-    
-    // Convert persistent children to transient
-    typename children_type::transient_type make_transient_children(const children_type& children) {
-        return children.transient();
-    }
-    
-    // Apply single operation in transient mode
-    void apply_transient_op(const Operation& op) {
-        if (!transient_) {
-            // Initialize transient state
-            transient_ = TransientState{};
-            const auto& focus = zipper_.focus();
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
-        }
+    // ========================================================================
+    // SpineTxnImpl: Full transactional navigation with spine tracking
+    // ========================================================================
+    class SpineTxnImpl {
+    private:
+        using HA = HandleAccess<node_type>;
         
-        std::visit([this](const auto& specific_op) {
-            using T = std::decay_t<decltype(specific_op)>;
+        struct Frame {
+            size_t index_in_parent;
+            node_type node;
+            typename children_type::transient_type children_transient;
+            bool dirty = false;
+        };
+        
+        Zipper root_snapshot_;
+        std::vector<Frame> spine_;  // Path from root to focus
+        size_t focus_depth_ = 0;
+        
+        // Build initial spine from zipper
+        void build_spine(const Zipper& z) {
+            // Get path from root to current position
+            std::vector<size_t> path;
+            Zipper current = z;
             
-            if constexpr (std::is_same_v<T, NavigateOp>) {
-                // Navigation doesn't modify, but we need to track position
-                // This would require converting transient back to persistent temporarily
-                // For efficiency, we delay navigation until commit
-                flush_transient();
-                
-                switch (specific_op.type) {
-                    case NavigateOp::Down:
-                        zipper_ = zipper_.down(specific_op.index);
+            // Walk up to root, recording path
+            while (current.depth() > 0) {
+                auto parent = current.up();
+                // Find index of current in parent's children
+                size_t idx = 0;
+                for (const auto& child : parent.focus().children()) {
+                    if (child.get() == current.focus_handle().get()) {
                         break;
-                    case NavigateOp::Up:
-                        zipper_ = zipper_.up();
-                        break;
-                    case NavigateOp::Right:
-                        zipper_ = zipper_.right();
-                        break;
-                    case NavigateOp::Left:
-                        zipper_ = zipper_.left();
-                        break;
-                    case NavigateOp::ToRoot:
-                        // Navigate to root by going up until we can't
-                        while (zipper_.depth() > 0) {
-                            zipper_ = zipper_.up();
-                        }
-                        break;
-                }
-                
-                // Reinitialize transient at new position
-                transient_ = std::nullopt;
-                
-            } else if constexpr (std::is_same_v<T, ModifyOp>) {
-                transient_->transient_focus = specific_op.transform(transient_->transient_focus);
-                transient_->modified = true;
-                
-            } else if constexpr (std::is_same_v<T, InsertChildOp>) {
-                if (specific_op.index) {
-                    // Insert at specific position
-                    auto vec = transient_->transient_children.persistent();
-                    auto new_vec = vec.take(*specific_op.index)
-                                      .push_back(specific_op.child);
-                    // Add remaining elements after index
-                    for (size_t i = *specific_op.index; i < vec.size(); ++i) {
-                        new_vec = new_vec.push_back(vec[i]);
                     }
-                    transient_->transient_children = new_vec.transient();
-                } else {
-                    // Append
-                    transient_->transient_children.push_back(specific_op.child);
+                    idx++;
                 }
-                transient_->modified = true;
-                
-            } else if constexpr (std::is_same_v<T, RemoveChildOp>) {
-                auto vec = transient_->transient_children.persistent();
-                if (specific_op.index < vec.size()) {
-                    auto new_vec = vec.take(specific_op.index);
-                    // Add remaining elements after removed index
-                    for (size_t i = specific_op.index + 1; i < vec.size(); ++i) {
-                        new_vec = new_vec.push_back(vec[i]);
-                    }
-                    transient_->transient_children = new_vec.transient();
-                    transient_->modified = true;
-                }
-                
-            } else if constexpr (std::is_same_v<T, ReplaceChildrenOp>) {
-                transient_->transient_children = make_transient_children(specific_op.new_children);
-                transient_->modified = true;
+                path.push_back(idx);
+                current = parent;
             }
-        }, op);
-    }
-    
-    // Flush transient state back to persistent
-    void flush_transient() {
-        if (!transient_ || !transient_->modified) {
-            transient_ = std::nullopt;
-            return;
+            
+            // Build spine from root down
+            root_snapshot_ = Zipper{current.root()};
+            current = root_snapshot_;
+            
+            // Root frame
+            spine_.push_back(Frame{
+                0,
+                current.focus(),
+                current.focus().children().transient(),
+                false
+            });
+            
+            // Walk down the path in reverse
+            for (auto it = path.rbegin(); it != path.rend(); ++it) {
+                size_t idx = *it;
+                if (idx < spine_.back().children_transient.size()) {
+                    auto child_handle = spine_.back().children_transient[idx];
+                    spine_.push_back(Frame{
+                        idx,
+                        HA::deref(child_handle),
+                        HA::deref(child_handle).children().transient(),
+                        false
+                    });
+                    focus_depth_++;
+                }
+            }
         }
         
-        // Convert transient children back to persistent
-        children_type persistent_children = transient_->transient_children.persistent();
+    public:
+        explicit SpineTxnImpl(const Zipper& z) 
+            : root_snapshot_(z) {
+            build_spine(z);
+        }
         
-        // Create new focus node with updated children
-        node_type new_focus = transient_->transient_focus.with_children(persistent_children);
-        handle new_handle = NodeModel<node_type>::make(new_focus);
+        // Constructor for promotion from LeafPatch
+        SpineTxnImpl(const Zipper& base, 
+                     const std::vector<handle>& appended,
+                     const std::optional<node_type>& modified) 
+            : root_snapshot_(base) {
+            build_spine(base);
+            
+            // Apply LeafPatch modifications to current frame
+            if (!spine_.empty()) {
+                auto& current = spine_[focus_depth_];
+                
+                // Apply focus modification
+                if (modified) {
+                    current.node = *modified;
+                    current.dirty = true;
+                }
+                
+                // Append children
+                for (const auto& child : appended) {
+                    current.children_transient.push_back(child);
+                    current.dirty = true;
+                }
+            }
+        }
         
-        // Update zipper with new focus using with_focus
-        zipper_ = zipper_.with_focus(new_focus);
+        // Navigation WITHOUT rebuild - this is the key fix!
+        void down(size_t idx) {
+            if (focus_depth_ >= spine_.size()) {
+                throw std::out_of_range("Already at leaf");
+            }
+            
+            auto& current = spine_[focus_depth_];
+            if (idx >= current.children_transient.size()) {
+                throw std::out_of_range("Child index out of bounds");
+            }
+            
+            // If we're going deeper than we've been, add new frame
+            if (focus_depth_ + 1 >= spine_.size()) {
+                auto child_handle = current.children_transient[idx];
+                spine_.push_back(Frame{
+                    idx,
+                    HA::deref(child_handle),
+                    HA::deref(child_handle).children().transient(),
+                    false
+                });
+            }
+            
+            focus_depth_++;
+        }
         
-        // Clear transient state
-        transient_ = std::nullopt;
+        void up() {
+            if (focus_depth_ > 0) {
+                focus_depth_--;
+            }
+        }
+        
+        void left() {
+            if (focus_depth_ == 0) return;
+            
+            auto& parent = spine_[focus_depth_ - 1];
+            auto& current = spine_[focus_depth_];
+            
+            if (current.index_in_parent > 0) {
+                size_t new_idx = current.index_in_parent - 1;
+                auto sibling = parent.children_transient[new_idx];
+                
+                // Replace current frame with sibling
+                current = Frame{
+                    new_idx,
+                    sibling.get(),
+                    sibling->children().transient(),
+                    false
+                };
+            }
+        }
+        
+        void right() {
+            if (focus_depth_ == 0) return;
+            
+            auto& parent = spine_[focus_depth_ - 1];
+            auto& current = spine_[focus_depth_];
+            
+            if (current.index_in_parent + 1 < parent.children_transient.size()) {
+                size_t new_idx = current.index_in_parent + 1;
+                auto sibling = parent.children_transient[new_idx];
+                
+                // Replace current frame with sibling
+                current = Frame{
+                    new_idx,
+                    sibling.get(),
+                    sibling->children().transient(),
+                    false
+                };
+            }
+        }
+        
+        // Modifications mark frame as dirty
+        void modify_focus(std::function<node_type(const node_type&)> f) {
+            auto& current = spine_[focus_depth_];
+            current.node = f(current.node);
+            current.dirty = true;
+        }
+        
+        void append_child(const handle& child) {
+            auto& current = spine_[focus_depth_];
+            current.children_transient.push_back(child);
+            current.dirty = true;
+        }
+        
+        void insert_child(const handle& child, std::optional<size_t> index) {
+            auto& current = spine_[focus_depth_];
+            
+            if (!index || *index >= current.children_transient.size()) {
+                current.children_transient.push_back(child);
+            } else {
+                // Insert at position - need to rebuild transient
+                auto vec = current.children_transient.persistent();
+                auto new_vec = vec.take(*index)
+                                  .push_back(child);
+                for (size_t i = *index; i < vec.size(); ++i) {
+                    new_vec = new_vec.push_back(vec[i]);
+                }
+                current.children_transient = new_vec.transient();
+            }
+            current.dirty = true;
+        }
+        
+        void remove_child(size_t idx) {
+            auto& current = spine_[focus_depth_];
+            
+            if (idx < current.children_transient.size()) {
+                auto vec = current.children_transient.persistent();
+                auto new_vec = vec.take(idx);
+                for (size_t i = idx + 1; i < vec.size(); ++i) {
+                    new_vec = new_vec.push_back(vec[i]);
+                }
+                current.children_transient = new_vec.transient();
+                current.dirty = true;
+            }
+        }
+        
+        // Get current focus
+        node_type focus() const {
+            if (focus_depth_ < spine_.size()) {
+                return spine_[focus_depth_].node;
+            }
+            return node_type{};
+        }
+        
+        // Get current children
+        children_type children() const {
+            if (focus_depth_ < spine_.size()) {
+                // Need to use non-const transient to call persistent()
+                auto& frame = const_cast<Frame&>(spine_[focus_depth_]);
+                return frame.children_transient.persistent();
+            }
+            return children_type{};
+        }
+        
+        // Single bottom-up rebuild on commit - THE MAGIC!
+        Zipper commit() {
+            // Walk spine bottom to top, rebuilding only dirty frames
+            std::optional<handle> rebuilt_child;
+            
+            for (int i = spine_.size() - 1; i >= 0; --i) {
+                if (!spine_[i].dirty && !rebuilt_child.has_value()) {
+                    continue;  // Skip clean frames with no dirty children
+                }
+                
+                // Update child reference if we rebuilt a child
+                if (rebuilt_child.has_value() && i < static_cast<int>(spine_.size()) - 1) {
+                    spine_[i].children_transient.set(
+                        spine_[i + 1].index_in_parent,
+                        *rebuilt_child
+                    );
+                }
+                
+                // Rebuild this frame
+                auto new_node = spine_[i].node.with_children(
+                    spine_[i].children_transient.persistent()
+                );
+                rebuilt_child = NodeModel<node_type>::make(new_node);
+                
+                if (i == 0) {
+                    // Root level - create final zipper at focus position
+                    Zipper result{*rebuilt_child};
+                    
+                    // Navigate to focus position
+                    for (size_t d = 1; d <= focus_depth_; ++d) {
+                        result = result.down(spine_[d].index_in_parent);
+                    }
+                    
+                    return result;
+                }
+            }
+            
+            return root_snapshot_;  // No changes
+        }
+        
+        // Rollback changes
+        void rollback() {
+            // Rebuild spine from root snapshot
+            spine_.clear();
+            focus_depth_ = 0;
+            build_spine(root_snapshot_);
+        }
+        
+        bool is_dirty() const {
+            for (const auto& frame : spine_) {
+                if (frame.dirty) return true;
+            }
+            return false;
+        }
+        
+        // Getter for root snapshot (needed for peek())
+        const Zipper& get_root_snapshot() const {
+            return root_snapshot_;
+        }
+    };
+    
+    // ========================================================================
+    // TransientZipper implementation
+    // ========================================================================
+    
+    Mode mode_;
+    std::variant<LeafPatchImpl, SpineTxnImpl> impl_;
+    bool in_transaction_ = false;
+    
+    // Promote from LeafPatch to SpineTxn when navigation is needed
+    void promote_to_spine_txn() {
+        if (mode_ == Mode::LeafPatch) {
+            auto& leaf = std::get<LeafPatchImpl>(impl_);
+            impl_ = SpineTxnImpl(leaf.base(), leaf.appended(), leaf.modified());
+            mode_ = Mode::SpineTxn;
+        }
     }
     
 public:
-    explicit TransientZipper(const Zipper& z) : zipper_(z) {}
+    explicit TransientZipper(const Zipper& z, Mode mode = Mode::LeafPatch)
+        : mode_(mode), 
+          impl_(mode == Mode::LeafPatch 
+                ? std::variant<LeafPatchImpl, SpineTxnImpl>(LeafPatchImpl(z))
+                : std::variant<LeafPatchImpl, SpineTxnImpl>(SpineTxnImpl(z))) {
+    }
     
-    // Start a batch transaction
+    // Transaction management
     TransientZipper& begin_transaction() {
         if (in_transaction_) {
             throw std::runtime_error("Already in transaction");
         }
         in_transaction_ = true;
-        transient_ = std::nullopt;
         return *this;
     }
     
-    // Commit all batched operations
     Zipper commit() {
         if (!in_transaction_) {
             throw std::runtime_error("Not in transaction");
         }
         
-        flush_transient();
         in_transaction_ = false;
-        return zipper_;
+        return std::visit([](auto& impl) { return impl.commit(); }, impl_);
     }
     
-    // Rollback transaction
     TransientZipper& rollback() {
         if (!in_transaction_) {
             throw std::runtime_error("Not in transaction");
         }
         
-        transient_ = std::nullopt;
+        std::visit([](auto& impl) { impl.rollback(); }, impl_);
         in_transaction_ = false;
         return *this;
     }
     
-    // Batch execute multiple operations
-    TransientZipper& batch(const std::vector<Operation>& ops) {
-        if (!in_transaction_) {
-            begin_transaction();
-        }
+    // Navigation operations (auto-promote to SpineTxn)
+    TransientZipper& down(size_t idx = 0) {
+        if (!in_transaction_) begin_transaction();
         
-        for (const auto& op : ops) {
-            apply_transient_op(op);
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
         }
-        
+        std::get<SpineTxnImpl>(impl_).down(idx);
         return *this;
     }
     
-    // Fluent API for batch operations
+    TransientZipper& up() {
+        if (!in_transaction_) begin_transaction();
+        
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
+        }
+        std::get<SpineTxnImpl>(impl_).up();
+        return *this;
+    }
+    
+    TransientZipper& left() {
+        if (!in_transaction_) begin_transaction();
+        
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
+        }
+        std::get<SpineTxnImpl>(impl_).left();
+        return *this;
+    }
+    
+    TransientZipper& right() {
+        if (!in_transaction_) begin_transaction();
+        
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
+        }
+        std::get<SpineTxnImpl>(impl_).right();
+        return *this;
+    }
+    
+    // Modification operations (work in both modes)
     TransientZipper& modify(std::function<node_type(const node_type&)> f) {
         if (!in_transaction_) begin_transaction();
-        apply_transient_op(ModifyOp{f});
+        
+        std::visit([&](auto& impl) { impl.modify_focus(f); }, impl_);
         return *this;
     }
     
-    TransientZipper& insert_child(handle child, std::optional<size_t> index = std::nullopt) {
+    TransientZipper& append_child(const handle& child) {
         if (!in_transaction_) begin_transaction();
-        apply_transient_op(InsertChildOp{child, index});
+        
+        std::visit([&](auto& impl) { impl.append_child(child); }, impl_);
+        return *this;
+    }
+    
+    TransientZipper& insert_child(const handle& child, std::optional<size_t> index = std::nullopt) {
+        if (!in_transaction_) begin_transaction();
+        
+        // Insert at position may require promotion
+        if (index && mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
+        }
+        
+        std::visit([&](auto& impl) { impl.insert_child(child, index); }, impl_);
         return *this;
     }
     
     TransientZipper& remove_child(size_t index) {
         if (!in_transaction_) begin_transaction();
-        apply_transient_op(RemoveChildOp{index});
+        
+        // Remove requires SpineTxn
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
+        }
+        
+        std::get<SpineTxnImpl>(impl_).remove_child(index);
         return *this;
     }
     
-    TransientZipper& replace_children(children_type new_children) {
-        if (!in_transaction_) begin_transaction();
-        apply_transient_op(ReplaceChildrenOp{new_children});
-        return *this;
-    }
-    
-    TransientZipper& navigate_down(size_t index = 0) {
-        if (!in_transaction_) begin_transaction();
-        apply_transient_op(NavigateOp{NavigateOp::Down, index});
-        return *this;
-    }
-    
-    TransientZipper& navigate_up() {
-        if (!in_transaction_) begin_transaction();
-        apply_transient_op(NavigateOp{NavigateOp::Up});
-        return *this;
-    }
-    
-    // High-level batch operations
-    
-    // Map function over all children
+    // Bulk operations
     TransientZipper& map_children(std::function<handle(const handle&)> f) {
         if (!in_transaction_) begin_transaction();
         
-        if (!transient_) {
-            const auto& focus = zipper_.focus();
-            transient_ = TransientState{};
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
+        // This requires SpineTxn for full children access
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
         }
         
-        // Build new children vector
-        typename children_type::transient_type new_children;
-        auto current = transient_->transient_children.persistent();
-        for (const auto& child : current) {
-            new_children.push_back(f(child));
+        auto& spine = std::get<SpineTxnImpl>(impl_);
+        auto children = spine.children();
+        
+        // Clear and rebuild children
+        for (size_t i = 0; i < children.size(); ++i) {
+            spine.remove_child(0);  // Always remove first (shifting indices)
         }
         
-        transient_->transient_children = std::move(new_children);
-        transient_->modified = true;
+        for (const auto& child : children) {
+            spine.append_child(f(child));
+        }
         
         return *this;
     }
     
-    // Filter children by predicate
     TransientZipper& filter_children(std::function<bool(const handle&)> pred) {
         if (!in_transaction_) begin_transaction();
         
-        if (!transient_) {
-            const auto& focus = zipper_.focus();
-            transient_ = TransientState{};
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
+        // This requires SpineTxn
+        if (mode_ == Mode::LeafPatch) {
+            promote_to_spine_txn();
         }
         
-        // Build filtered children vector
-        typename children_type::transient_type new_children;
-        auto current = transient_->transient_children.persistent();
-        for (const auto& child : current) {
+        auto& spine = std::get<SpineTxnImpl>(impl_);
+        auto children = spine.children();
+        
+        // Clear and rebuild with filtered children
+        for (size_t i = 0; i < children.size(); ++i) {
+            spine.remove_child(0);
+        }
+        
+        for (const auto& child : children) {
             if (pred(child)) {
-                new_children.push_back(child);
+                spine.append_child(child);
             }
         }
-        
-        transient_->transient_children = std::move(new_children);
-        transient_->modified = true;
         
         return *this;
     }
     
-    // Sort children by comparator
-    TransientZipper& sort_children(std::function<bool(const handle&, const handle&)> comp) {
-        if (!in_transaction_) begin_transaction();
-        
-        if (!transient_) {
-            const auto& focus = zipper_.focus();
-            transient_ = TransientState{};
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
-        }
-        
-        // Convert to vector for sorting
-        auto current = transient_->transient_children.persistent();
-        std::vector<handle> sorted;
-        for (const auto& child : current) {
-            sorted.push_back(child);
-        }
-        
-        std::sort(sorted.begin(), sorted.end(), comp);
-        
-        // Build sorted children
-        typename children_type::transient_type new_children;
-        for (const auto& child : sorted) {
-            new_children.push_back(child);
-        }
-        
-        transient_->transient_children = std::move(new_children);
-        transient_->modified = true;
-        
-        return *this;
+    // Navigation aliases for compatibility
+    TransientZipper& navigate_down(size_t idx = 0) { return down(idx); }
+    TransientZipper& navigate_up() { return up(); }
+    
+    // Read operations
+    node_type focus() const {
+        return std::visit([](const auto& impl) { return impl.focus(); }, impl_);
     }
     
-    // Bulk insert multiple children
-    TransientZipper& insert_children(const std::vector<handle>& children, std::optional<size_t> start_index = std::nullopt) {
-        if (!in_transaction_) begin_transaction();
-        
-        if (!transient_) {
-            const auto& focus = zipper_.focus();
-            transient_ = TransientState{};
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
-        }
-        
-        if (start_index) {
-            // Insert at specific position
-            auto vec = transient_->transient_children.persistent();
-            auto new_vec = vec.take(*start_index);
-            
-            for (const auto& child : children) {
-                new_vec = new_vec.push_back(child);
-            }
-            
-            new_vec = new_vec + vec.drop(*start_index);
-            transient_->transient_children = new_vec.transient();
-        } else {
-            // Append all
-            for (const auto& child : children) {
-                transient_->transient_children.push_back(child);
-            }
-        }
-        
-        transient_->modified = true;
-        return *this;
+    children_type children() const {
+        return std::visit([](const auto& impl) { return impl.children(); }, impl_);
     }
     
-    // Remove multiple children by indices
-    TransientZipper& remove_children(const std::vector<size_t>& indices) {
-        if (!in_transaction_) begin_transaction();
-        
-        if (!transient_) {
-            const auto& focus = zipper_.focus();
-            transient_ = TransientState{};
-            transient_->transient_focus = focus;
-            transient_->transient_children = make_transient_children(focus.children());
-        }
-        
-        // Sort indices in descending order to remove from back to front
-        std::vector<size_t> sorted_indices = indices;
-        std::sort(sorted_indices.rbegin(), sorted_indices.rend());
-        
-        auto vec = transient_->transient_children.persistent();
-        for (size_t idx : sorted_indices) {
-            if (idx < vec.size()) {
-                vec = vec.take(idx) + vec.drop(idx + 1);
-            }
-        }
-        
-        transient_->transient_children = vec.transient();
-        transient_->modified = true;
-        
-        return *this;
-    }
+    // State queries
+    bool in_transaction() const { return in_transaction_; }
     
-    // Get current state without committing
-    const Zipper& peek() const {
-        return zipper_;
-    }
-    
-    // Check if in transaction
-    bool in_transaction() const {
-        return in_transaction_;
-    }
-    
-    // Check if any modifications made
     bool is_modified() const {
-        return transient_ && transient_->modified;
+        return std::visit([](const auto& impl) { return impl.is_dirty(); }, impl_);
+    }
+    
+    Mode current_mode() const { return mode_; }
+    
+    // Peek at underlying zipper (for compatibility)
+    Zipper peek() const {
+        if (mode_ == Mode::LeafPatch) {
+            return std::get<LeafPatchImpl>(impl_).base();
+        } else {
+            // For SpineTxn, return the root snapshot without committing
+            // This gives a view of the base state before modifications
+            const auto& spine = std::get<SpineTxnImpl>(impl_);
+            return spine.get_root_snapshot();
+        }
     }
 };
 
@@ -437,4 +672,3 @@ TransientZipper<Zipper> make_transient(const Zipper& z) {
 }
 
 } // namespace zipper
-

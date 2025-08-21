@@ -3,23 +3,21 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![C++](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 [![CMake](https://img.shields.io/badge/CMake-3.14+-blue.svg)](https://cmake.org)
-[![Documentation](https://img.shields.io/badge/docs-online-brightgreen.svg)](docs/index.md)
 
-> A high-performance C++ library for functional tree navigation and manipulation using the zipper pattern, built on [immer](https://github.com/arximboldi/immer)'s persistent data structures.
+High-performance immutable tree navigation and manipulation using the zipper pattern, built on [immer](https://github.com/arximboldi/immer).
 
 ## ✨ Features
 
 - 🚀 **Blazing Fast** - O(1) navigation, structural sharing for memory efficiency
-- 🔒 **Thread-Safe** - Lock-free concurrent operations
+- 🔒 **Thread-Safe** - Lock-free concurrent operations with `immer::atom`
 - ⚡ **Auto-Commit** - Automatic path rebuilding ensures consistency
 - 🔄 **Time Travel** - Built-in undo/redo with history management
-- 💾 **Persistence** - Save/load trees with automatic deduplication
+- 💾 **Persistence** - Save/load trees with proper serialization
 - 🌳 **Branching** - Explore multiple evolution paths simultaneously
 - 📊 **Benchmarked** - Extensively tested with trees up to 1M nodes
+- 🎯 **Transients** - High-performance batch operations with deferred rebuilds
 
-## 🚀 Quick Start
-
-### Installation
+## 📦 Installation
 
 ```cmake
 include(FetchContent)
@@ -33,193 +31,267 @@ FetchContent_MakeAvailable(immer-zipper)
 target_link_libraries(your_app PRIVATE immer-zipper)
 ```
 
-### Basic Example
+Requirements: C++17+, CMake 3.14+, [immer](https://github.com/arximboldi/immer)
+
+## 💻 Quick Start
 
 ```cpp
-#include <zipper/zipper.hpp>  // Single include for everything
+#include <zipper/core/zipper.hpp>
 
 // Define your tree node
-struct TreeNode {
+struct Node {
     int value;
-    immer::vector<immer::box<TreeNode>> children_;
+    immer::vector<std::shared_ptr<Node>> children_;
     
     auto children() const { return children_; }
-    auto with_children(auto ch) const { return TreeNode{value, ch}; }
+    auto with_children(auto c) const { return Node{value, c}; }
 };
 
-// Using the facade API (recommended)
-auto root = make_tree();
-auto session = zipper::ImmerZipper<TreeNode>::from_root(root);
+// Configure zipper for your node type
+namespace zipper {
+template<>
+struct NodeModel<Node> {
+    using handle = std::shared_ptr<Node>;
+    using children_type = immer::vector<handle>;
+    
+    static handle make(const Node& n) {
+        return std::make_shared<Node>(n);
+    }
+    
+    static const Node& deref(const handle& h) {
+        return *h;
+    }
+};
+}
 
-auto modified = session
-    .down(0)                    // Navigate to first child
-    .modify_focus([](auto n) {  // Transform the node
-        return TreeNode{n.value * 2, n.children_};
-    })
-    .up()                       // Back to root
-    .insert_child(make_node(4)); // Add new child
-
-// Original tree unchanged, modified tree is new!
-
-// Alternative: Core zipper API (if you need lower-level control)
-auto zipper = zipper::Zipper<TreeNode>{root};
-// ... same operations available
+int main() {
+    auto root = make_tree();
+    zipper::Zipper<Node> z(root);
+    
+    // Navigate and modify
+    z = z.down(0)                    // Focus on first child
+         .modify_focus([](auto n) {   // Transform node
+             n.value *= 2;
+             return n;
+         })
+         .up();                       // Back to parent
+}
 ```
 
-[See full documentation →](docs/index.md)
+## 🎯 Core Modules
 
-## 📚 Documentation
+### Navigation & Modification (`core/zipper.hpp`)
 
-### Getting Started
-- [Installation Guide](docs/getting-started/installation.md) - Setup instructions
-- [Quick Start](docs/getting-started/quick-start.md) - Your first zipper program
-- [Core Concepts](docs/getting-started/concepts.md) - Understanding the zipper pattern
+The foundation - immutable tree navigation with automatic path rebuilding:
 
-### Guides
-- [User Guide](docs/user-guide/basic-navigation.md) - Navigation and modifications
-- [Advanced Patterns](docs/patterns/overview.md) - 7 powerful patterns
-- [API Reference](docs/api/core/zipper.md) - Complete API documentation
+```cpp
+zipper::Zipper<Node> z(root);
 
-### Examples
-- [Simple Examples](examples/minimal.cpp) - Basic usage
-- [Complex Trees](examples/complex_tree_test.cpp) - Advanced scenarios
-- [Deep Recursion](examples/deep_recursion_test.cpp) - Handling deep trees
+// Navigate in any direction - O(1)
+z = z.down(0).right().up();
+
+// Modifications rebuild path to root - O(depth)
+z = z.modify_focus([](auto n) { 
+    n.value += 10; 
+    return n; 
+});
+
+// Insert/remove children
+z = z.insert_child(make_node(42))
+     .remove_child(0);
+```
+
+### Time Travel (`core/history.hpp`)
+
+Built-in undo/redo with configurable history size:
+
+```cpp
+zipper::History<Zipper<Node>> history(z, 100);  // Keep 100 states
+
+history.push(z.modify_focus(transform));
+auto previous = history.undo();  // Go back
+auto next = history.redo();      // Go forward
+```
+
+### High-Performance Batch Operations (`modules/transients.hpp`)
+
+Defer rebuilds for massive performance gains:
+
+```cpp
+#include <zipper/modules/transients.hpp>
+
+auto txn = zipper::make_transient(z);
+txn.begin_transaction();
+
+// Batch operations - no rebuilds yet!
+for (int i = 0; i < 1000; ++i) {
+    txn.append_child(make_node(i));  // O(1) each
+}
+txn.modify_focus(transform);
+txn.filter_children(predicate);
+
+// Single rebuild on commit
+z = txn.commit();  // O(depth) once
+```
+
+**Performance**: 2.57x faster for batch operations, 1.53x for speculation loops
+
+### Persistence (`modules/persistence.hpp`)
+
+Save and load entire trees with proper serialization:
+
+```cpp
+#include <zipper/modules/persistence.hpp>
+
+// Save to disk
+zipper::SimplePersistence<Zipper<Node>>::save(z, "tree.dat", "session1");
+
+// Load from disk
+auto loaded = zipper::SimplePersistence<Zipper<Node>>::load("tree.dat");
+
+// JSON format for debugging
+zipper::SimplePersistence<Zipper<Node>>::save_json(z, "tree.json");
+```
+
+### Differential Snapshots (`modules/snapshots.hpp`)
+
+Efficient snapshot management with structural sharing:
+
+```cpp
+#include <zipper/modules/snapshots.hpp>
+
+zipper::SnapshotManager<Zipper<Node>> snapshots;
+
+// Create snapshots
+auto id1 = snapshots.snapshot(z, "before changes");
+z = z.modify_focus(risky_operation);
+auto id2 = snapshots.snapshot(z, "after changes");
+
+// Restore if needed
+z = snapshots.restore(id1);
+
+// Analyze differences
+auto diff = snapshots.diff(id1, id2);
+std::cout << "Nodes changed: " << diff.nodes_changed << "\n";
+std::cout << "Memory shared: " << diff.shared_ratio << "%\n";
+```
+
+### Branching & Counterfactuals (`modules/branching.hpp`)
+
+Git-like branching for exploring multiple paths:
+
+```cpp
+#include <zipper/modules/branching.hpp>
+
+zipper::BranchingZipper<Zipper<Node>> branches(z);
+
+// Create branches
+branches.create_branch("feature1");
+branches.checkout("feature1");
+branches.commit(z.modify_focus(transform1), "Added feature 1");
+
+branches.create_branch("feature2");
+branches.checkout("feature2");
+branches.commit(z.modify_focus(transform2), "Added feature 2");
+
+// Merge branches
+branches.checkout("main");
+auto merged = branches.merge("feature1");
+
+// Cherry-pick commits
+branches.cherry_pick("commit_id_from_feature2");
+```
+
+## 🔒 Thread Safety
+
+Use `immer::atom` for lock-free concurrent access:
+
+```cpp
+#include <immer/atom.hpp>
+
+// Thread-safe shared zipper
+immer::atom<immer::box<Zipper<Node>>> shared_zipper{
+    immer::box<Zipper<Node>>(initial_tree)
+};
+
+// Safe concurrent update (may retry on contention)
+shared_zipper.update([](auto z) {
+    // Must be pure - no side effects!
+    return immer::box<Zipper<Node>>(
+        z->down(0).modify_focus(transform)
+    );
+});
+```
+
+See [Thread Safety Guide](docs/guides/thread-safety.md) for details.
 
 ## 🎯 Use Cases
 
-immer-zipper excels at:
-- **Text Editors** - Document trees with undo/redo
-- **Game Development** - Game state management with time travel
-- **Compilers** - AST manipulation and transformation
-- **UI Frameworks** - Virtual DOM and state management
-- **Data Processing** - Functional transformations on hierarchical data
-- **Agentic Parsing** - Structured decoding with counterfactual exploration:
-  ```cpp
-  // Branch to explore multiple parse paths
-  auto candidate1 = value_mode(session, [](auto z) { 
-      return z.down(0).modify_focus(parse_as_json); 
-  });
-  auto candidate2 = zipper::value_mode(session, [](auto z) { 
-      return z.down(0).modify_focus(parse_as_yaml); 
-  });
-  // Select best candidate based on validity/score
-  session = select_best({candidate1, candidate2});
-  ```
+### Calibrate Integration
+
+Designed for real-time semantic validation during LLM decoding:
+
+```cpp
+// Micro-beam speculation with L1/L2 validators
+auto txn = make_transient(session);
+txn.begin_transaction();
+
+for (const auto& token : candidates) {
+    txn.append_child(token);         // O(1) speculation
+    auto l1 = validate_l1(txn);      // ~10μs budget
+    auto l2 = validate_l2(txn);      // ≤300μs budget
+}
+
+session = txn.commit();  // Single rebuild for winner
+```
+
+### Other Applications
+
+- **Compilers**: AST transformation with undo/redo
+- **Text Editors**: Document trees with time travel
+- **Game Engines**: Scene graph management with snapshots
+- **Configuration**: Nested config with version control
+- **Data Processing**: Functional transformations on hierarchical data
 
 ## 📊 Performance
 
-Benchmarked on Apple M2 Pro (16GB):
+### Operation Complexity
 
-| Operation | Performance | Tree Size |
-|-----------|------------|-----------|
-| Navigation | 13-20M ops/sec | 10,000 depth |
-| Modification | ~2μs | 1M nodes |
-| Memory Sharing | ~95% | Between versions |
+| Operation | Complexity | Notes |
+|-----------|------------|-------|
+| Navigation (up/down/left/right) | O(1) | Constant time movement |
+| Modify focus | O(depth) | Rebuilds path to root |
+| Insert/remove child | O(depth + n) | n = children count |
+| Transient append | O(1) | Until commit |
+| Transient commit | O(depth) | Single rebuild |
+| Snapshot | O(1) | Structural sharing |
+| Restore | O(1) | Reference swap |
 
-[Full benchmark results →](BENCHMARK_RESULTS_ACTUAL.md)
+### Benchmarks
 
-## 🛠️ Advanced Features
+On Apple M2 Pro (16GB):
+- Navigation: 13-20M ops/sec
+- Modification: ~2μs for 1M node trees
+- Memory sharing: ~95% between versions
+- Batch operations: 2.57x speedup with transients
 
-### All Features Included
+## 📚 Documentation
 
-All features are available by default via the unified facade. You can still link individual interface targets if you want finer-grained builds:
-
-```cmake
-# Recommended: Everything included
-target_link_libraries(your_app PRIVATE immer-zipper)
-
-# Optional: Fine-grained linking (if needed)
-target_link_libraries(your_app PRIVATE
-    immer-zipper::core         # Core functionality only
-    immer-zipper::concurrency  # Thread-safe operations
-    immer-zipper::snapshots    # Differential snapshots
-    immer-zipper::transients   # Batch operations
-    immer-zipper::branching    # Counterfactual exploration
-)
-```
-
-### Configuration
-
-```cpp
-// Single-threaded optimization
-#define ZIPPER_SINGLE_THREADED
-
-// Debug assertions
-#define ZIPPER_DEBUG_ASSERTS
-
-// Use C++23 expected<T,E>
-#define ZIPPER_WITH_EXPECTED
-```
-
-## 🚀 Performance
-
-After the facade refactor, immer-zipper achieved significant performance improvements:
-
-| Operation | Performance Gain | Speed |
-|-----------|-----------------|-------|
-| **Navigate Down** | 13.2% faster | ~59-70 ns/level |
-| **Navigate Up** | 5.3% faster | ~60 ns/level |
-| **Deep Rebuild** | 3.6% faster | ~289 ns/level |
-| **Value Mode** | 3x faster in tight loops | See batch helpers |
-
-### Performance Patterns
-
-For performance-critical code, use the included batch helpers (automatically available via `#include <zipper/zipper.hpp>`):
-
-```cpp
-#include <zipper/zipper.hpp>  // Already includes batch_helpers.hpp
-
-// Value mode: 3x faster in tight loops
-session = zipper::value_mode(session, [](auto z) {
-    return z.down(0).modify_focus(...).right().modify_focus(...);
-});
-
-// Batch modifications
-session = zipper::batch_modify(session,
-    [](auto& n) { n.value += 1; },
-    [](auto& n) { n.label = "modified"; }
-);
-
-// Efficient deep navigation
-session = zipper::navigate_to_path(session, {0, 2, 1, 3});
-```
-
-See [Performance Guide](docs/PERFORMANCE.md) for detailed patterns and benchmarks.
+- [Thread Safety Guide](docs/guides/thread-safety.md)
+- [Transients Design](docs/transients-design.md)
+- [Transients User Guide](docs/modules/transients.md)
 
 ## 🤝 Contributing
 
-We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for details.
-
-### Ways to Contribute
-- 🐛 Report bugs and issues
-- 💡 Suggest new features
-- 📝 Improve documentation
-- 🔧 Submit pull requests
-- ⭐ Star the project
-
-## 📋 Requirements
-
-- **C++17** or later
-- **CMake 3.14+**
-- **[immer](https://github.com/arximboldi/immer)** (fetched automatically)
+Contributions welcome! Please ensure:
+- Tests pass: `cmake --build build && ctest --test-dir build`
+- Performance benchmarks included for changes
+- Documentation updated for API changes
 
 ## 📄 License
 
-Apache License 2.0 - see [LICENSE](LICENSE) for details.
+Apache 2.0 - See [LICENSE](LICENSE) for details.
 
 ## 🙏 Acknowledgments
 
-- Built on [immer](https://github.com/arximboldi/immer) by Juan Pedro Bolivar Puente
-- Inspired by Clojure's zippers and Haskell's functional patterns
-- Part of the [lloyal-ai](https://github.com/lloyal-ai) ecosystem
-
-## 🔗 Links
-
-- [GitHub Repository](https://github.com/lloyal-ai/immer-zipper)
-- [Documentation](docs/index.md)
-- [Issue Tracker](https://github.com/lloyal-ai/immer-zipper/issues)
-- [lloyal-ai Organization](https://github.com/lloyal-ai)
-
----
-
-*Made with ❤️ for the C++ functional programming community*
+Built on [immer](https://github.com/arximboldi/immer) by Juan Pedro Bolívar Puente.

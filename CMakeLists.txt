@@ -185,6 +185,12 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME batch_helpers COMMAND test_batch_helpers)
     set_tests_properties(batch_helpers PROPERTIES LABELS "integration;performance;catch2")
     
+    # Micro-beam performance test for Calibrate
+    add_executable(test_microbeam tests/performance/test_microbeam.cpp)
+    target_link_libraries(test_microbeam PRIVATE immer-zipper)
+    add_test(NAME microbeam_performance COMMAND test_microbeam)
+    set_tests_properties(microbeam_performance PROPERTIES LABELS "performance;calibrate")
+    
     # API Contract Test - verifies exact API surface
     add_executable(test_api_contract tests/api_contract_test.cpp)
     target_link_libraries(test_api_contract PRIVATE immer-zipper)
