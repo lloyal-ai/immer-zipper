@@ -257,6 +257,45 @@ public:
     const immer::vector<breadcrumb>& breadcrumbs() const noexcept { 
         return crumbs_; 
     }
+    
+    // --------- Convenience Methods (from facades) ---------
+    
+    // Navigate to root - O(depth)
+    Zipper to_root() const {
+        auto z = *this;
+        while (z.depth() > 0) {
+            z = z.up();
+        }
+        return z;
+    }
+    
+    // Append child at end - O(n)
+    Zipper append_child(const handle& child) const {
+        return insert_child(child);  // insert_child without index appends
+    }
+    
+    // Get number of children - O(1)
+    std::size_t num_children() const {
+        return focus().children().size();
+    }
+    
+    // Navigation predicates
+    bool can_go_up() const { return depth() > 0; }
+    bool can_go_down() const { return !focus().children().empty(); }
+    
+    bool can_go_left() const {
+        return !crumbs_.empty() && crumbs_.back().idx > 0;
+    }
+    
+    bool can_go_right() const {
+        if (crumbs_.empty()) return false;
+        const auto& c = crumbs_.back();
+        const auto& sibs = HA::deref(c.parent).children();
+        return c.idx + 1 < sibs.size();
+    }
+    
+    // Additional accessors for compatibility
+    Node focus_value() const { return focus(); }
 
 private:
     using HA = HandleAccess<Node>;

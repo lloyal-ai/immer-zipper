@@ -45,7 +45,7 @@ concept HasNavigationMethods = requires(Z z, size_t idx) {
     { z.down(idx) } -> std::same_as<Z>;
     { z.left() } -> std::same_as<Z>;
     { z.right() } -> std::same_as<Z>;
-    // Note: no to_root() method - use up() repeatedly or root() accessor
+    { z.to_root() } -> std::same_as<Z>;  // Convenience method added
 };
 
 template<typename Z>
@@ -68,6 +68,7 @@ concept HasModificationMethods = requires(Z z, typename Z::handle h, size_t idx)
     { z.insert_child(idx, h) } -> std::same_as<Z>;
     { z.replace_child(idx, h) } -> std::same_as<Z>;
     { z.remove_child(idx) } -> std::same_as<Z>;
+    { z.append_child(h) } -> std::same_as<Z>;  // Convenience method added
 };
 
 template<typename Z>
@@ -83,10 +84,9 @@ concept DoesNotHaveInvalidMethods = requires(Z z) {
     // These methods do NOT exist and should not compile
     requires !requires { z.index(); };  // No index() method
     requires !requires { z.parent_children_count(); };  // No parent_children_count() method
-    requires !requires { z.append_child(typename Z::handle{}); };  // No append_child() method
-    requires !requires { z.to_root(); };  // No to_root() method (use up() repeatedly)
     requires !requires { z.is_root(); };  // No is_root() method (use depth() == 0)
     requires !requires { z.is_leaf(); };  // No is_leaf() method
+    // Note: append_child and to_root ARE NOW valid convenience methods
 };
 
 // CRITICAL: Verify removed subscription methods don't exist
@@ -166,8 +166,8 @@ static_assert(HistoryAPI<TestHistory>,
 // Module API Contracts (when enabled)
 // ============================================================================
 
-#ifdef ZIPPER_WITH_CONCURRENCY
-#include <zipper/modules/concurrency.hpp>
+// Concurrency module has been removed - use immer::atom instead
+#if 0  // Disabled - concurrency.hpp no longer exists
 
 template<typename CZ>
 concept ConcurrentZipperAPI = requires(CZ cz) {

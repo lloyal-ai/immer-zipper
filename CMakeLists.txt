@@ -176,16 +176,6 @@ if(ZIPPER_BUILD_TESTS)
     # target_link_libraries(test_session_semantics PRIVATE immer-zipper)
     # add_test(NAME session_semantics COMMAND test_session_semantics)
     
-    # ImmerZipper Facade comprehensive test
-    add_executable(test_immer_zipper_facade tests/integration/test_immer_zipper_facade.cpp)
-    target_link_libraries(test_immer_zipper_facade PRIVATE 
-        immer-zipper
-        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
-    )
-    add_test(NAME immer_zipper_facade COMMAND test_immer_zipper_facade)
-    set_tests_properties(immer_zipper_facade PROPERTIES LABELS "integration;facade;catch2")
-    
-    
     # Batch helpers performance patterns test
     add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
     target_link_libraries(test_batch_helpers PRIVATE 
@@ -216,6 +206,12 @@ if(ZIPPER_BUILD_TESTS)
         add_test(NAME all_modules COMMAND test_all_modules)
         set_tests_properties(all_modules PROPERTIES LABELS "integration;comprehensive")
     endif()
+    
+    # Persistence test - verifies new persistence module
+    add_executable(test_persistence_simple tests/integration/test_persistence_simple.cpp)
+    target_link_libraries(test_persistence_simple PRIVATE immer-zipper)
+    add_test(NAME persistence_simple COMMAND test_persistence_simple)
+    set_tests_properties(persistence_simple PROPERTIES LABELS "integration;persistence")
     
     # Performance tests
     add_executable(test_deep_trees tests/performance/test_deep_trees.cpp)
@@ -280,11 +276,6 @@ if(ZIPPER_BUILD_BENCHMARKS)
     # Main benchmark suite
     add_executable(bench_main bench/bench_main.cpp)
     target_link_libraries(bench_main PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Facade benchmark suite
-    add_executable(bench_facade bench/bench_facade.cpp)
-    target_link_libraries(bench_facade PRIVATE immer-zipper benchmark::benchmark)
-    
     # Structural equality optimization benchmarks
     add_executable(bench_structural_equality bench/bench_structural_equality.cpp)
     target_link_libraries(bench_structural_equality PRIVATE immer-zipper benchmark::benchmark)

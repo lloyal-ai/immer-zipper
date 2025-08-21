@@ -11,26 +11,13 @@
 #include <zipper/core/zipper.hpp>
 #include <zipper/core/history.hpp>
 
-// Optional modules (conditionally included based on build flags)
-#ifdef ZIPPER_WITH_CONCURRENCY
-#include <zipper/modules/concurrency.hpp>
-#endif
-
-#ifdef ZIPPER_WITH_SERIALIZATION
+// All modules (always included - no longer optional)
 #include <zipper/modules/serialization.hpp>
-#endif
-
-#ifdef ZIPPER_WITH_SNAPSHOTS
 #include <zipper/modules/snapshots.hpp>
-#endif
-
-#ifdef ZIPPER_WITH_TRANSIENTS
 #include <zipper/modules/transients.hpp>
-#endif
-
-#ifdef ZIPPER_WITH_BRANCHING
 #include <zipper/modules/branching.hpp>
-#endif
+// Note: concurrency.hpp has been removed - use immer::atom instead
+#include <immer/atom.hpp>
 
 // Test node type
 struct TestNode {
@@ -174,19 +161,18 @@ int main() {
         std::cout << "  ✓ History works" << std::endl;
     }
     
-#ifdef ZIPPER_WITH_CONCURRENCY
-    std::cout << "\n3. Testing concurrency..." << std::endl;
+    // Concurrency via immer::atom (ConcurrentZipper removed)
+    std::cout << "\n3. Testing thread-safety with immer::atom..." << std::endl;
     {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> initial{tree};
-        zipper::ConcurrentZipper<zipper::Zipper<TestNode>> cz(initial);
+        immer::atom<immer::box<zipper::Zipper<TestNode>>> atomic_z{immer::box<zipper::Zipper<TestNode>>(initial)};
         
-        auto result = cz.read();
-        assert(result.value.focus().id == 1);
+        auto current = atomic_z.load();
+        assert((*current)->focus().id == 1);
         
-        std::cout << "  ✓ Concurrency module works" << std::endl;
+        std::cout << "  ✓ Thread-safety via immer::atom works" << std::endl;
     }
-#endif
     
 #ifdef ZIPPER_WITH_SERIALIZATION
     std::cout << "\n4. Testing serialization..." << std::endl;

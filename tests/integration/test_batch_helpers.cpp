@@ -43,13 +43,14 @@ struct NodeTraits<BatchTestNode> {
     static constexpr bool has_structural_equality = true;
     
     static bool structurally_equal(const BatchTestNode& a, const BatchTestNode& b) {
-        return a.id == b.id && a.value == b.value && a.counter == b.counter;
+        // Must compare children too for correctness!
+        return a.id == b.id && a.value == b.value && a.counter == b.counter && a.children_ == b.children_;
     }
 };
 }
 
-// Use ImmutableImmerZipper for simpler semantics
-using IZ = zipper::ImmutableImmerZipper<BatchTestNode>;
+// Use core Zipper directly
+using IZ = zipper::Zipper<BatchTestNode>;
 
 // Helper to create test tree
 immer::box<BatchTestNode> make_test_tree() {
@@ -70,7 +71,7 @@ immer::box<BatchTestNode> make_test_tree() {
 
 TEST_CASE("Batch Helpers - Batch Modify", "[batch][modify]") {
     auto tree = make_test_tree();
-    auto session = IZ::from_root(tree);
+    auto session = IZ{tree};
     
     SECTION("batch_modify applies multiple changes atomically") {
         // With immutable semantics, just chain operations
@@ -88,7 +89,7 @@ TEST_CASE("Batch Helpers - Batch Modify", "[batch][modify]") {
 
 TEST_CASE("Batch Helpers - Modify Children", "[batch][children]") {
     auto tree = make_test_tree();
-    auto session = IZ::from_root(tree);
+    auto session = IZ{tree};
     
     SECTION("modify_children allows bulk child operations") {
         auto initial_size = session.focus_value().children_.size();
@@ -109,7 +110,7 @@ TEST_CASE("Batch Helpers - Modify Children", "[batch][children]") {
 
 TEST_CASE("Batch Helpers - Deep Modifications", "[batch][deep]") {
     auto tree = make_test_tree();
-    auto session = IZ::from_root(tree);
+    auto session = IZ{tree};
     
     SECTION("chain deep modifications") {
         // Navigate and modify multiple nodes
@@ -128,7 +129,7 @@ TEST_CASE("Batch Helpers - Deep Modifications", "[batch][deep]") {
 
 TEST_CASE("Batch Helpers - Multiple Candidates", "[batch][optimization]") {
     auto tree = make_test_tree();
-    auto session = IZ::from_root(tree);
+    auto session = IZ{tree};
     
     SECTION("compare multiple modification strategies") {
         // Create different candidates manually
@@ -145,12 +146,12 @@ TEST_CASE("Batch Helpers - Multiple Candidates", "[batch][optimization]") {
         });
         
         // Select best candidate based on counter value
-        IZ best = candidate2;  // Has highest counter
-        if (candidate1.focus_value().counter > best.focus_value().counter) best = candidate1;
-        if (candidate3.focus_value().counter > best.focus_value().counter) best = candidate3;
+        const IZ* best = &candidate2;  // Has highest counter
+        if (candidate1.focus_value().counter > best->focus_value().counter) best = &candidate1;
+        if (candidate3.focus_value().counter > best->focus_value().counter) best = &candidate3;
         
         // Should select the one with counter = 10
-        CHECK(best.focus_value().counter == 10);
+        CHECK(best->focus_value().counter == 10);
     }
 }
 
@@ -161,7 +162,7 @@ TEST_CASE("Batch Helpers - Performance Comparison", "[batch][performance]") {
     SECTION("Compare navigation patterns") {
         // Test repeated navigation
         auto start1 = std::chrono::high_resolution_clock::now();
-        auto session1 = IZ::from_root(tree);
+        auto session1 = IZ{tree};
         for (int i = 0; i < iterations; ++i) {
             session1 = session1.down(0);
             session1 = session1.modify_focus([i](const BatchTestNode& n) {
@@ -174,7 +175,7 @@ TEST_CASE("Batch Helpers - Performance Comparison", "[batch][performance]") {
         
         // Test single navigation with accumulated changes
         auto start2 = std::chrono::high_resolution_clock::now();
-        auto session2 = IZ::from_root(tree);
+        auto session2 = IZ{tree};
         session2 = session2.down(0);
         for (int i = 0; i < iterations; ++i) {
             session2 = session2.modify_focus([](const BatchTestNode& n) {
@@ -196,7 +197,7 @@ TEST_CASE("Batch Helpers - Performance Comparison", "[batch][performance]") {
 
 TEST_CASE("Batch Helpers - Complex Navigation", "[batch][navigation]") {
     auto tree = make_test_tree();
-    auto session = IZ::from_root(tree);
+    auto session = IZ{tree};
     
     SECTION("Complex navigation and modification sequence") {
         // Perform complex sequence of navigation and modifications
