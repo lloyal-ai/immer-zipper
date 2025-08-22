@@ -44,6 +44,23 @@ struct HandleAccess {
         // By default rely on NodeModel's factory
         return model::make(std::move(v));
     }
+    
+    // Pointer equality check that works with any handle type
+    static bool pointer_equal(const handle& a, const handle& b) {
+        if constexpr (std::is_same_v<handle, Node>) {
+            // Value types - compare addresses
+            return &a == &b;
+        } else if constexpr (std::is_pointer_v<handle>) {
+            // Raw pointers
+            return a == b;
+        } else if constexpr (requires { a.get(); }) {
+            // Smart pointers (shared_ptr, immer::box, etc.)
+            return a.get() == b.get();
+        } else {
+            // Fallback to comparing dereferenced addresses
+            return &deref(a) == &deref(b);
+        }
+    }
 };
 
 // ============================================================================

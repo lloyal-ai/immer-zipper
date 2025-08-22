@@ -56,7 +56,7 @@ int main() {
         {"bench_main", "BM_Navigate_Down/5"},          // Core benchmark suite
         {"bench_navigation", "BM_NavigateDown/10"},    // Navigation benchmarks
         {"bench_modifications", "BM_ModifyFocus/5"},   // Modification benchmarks
-        {"bench_facade", "BM_SessionCreation/5"},      // ImmerZipper facade benchmarks
+        // bench_facade removed - ImmerZipper/SharedImmerZipper facades were deleted
     };
     
     // Optional benchmarks (may not be built)

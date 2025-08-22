@@ -16,6 +16,7 @@
 #include <cereal/types/string.hpp>
 #include <fstream>
 #include <string>
+#include <cstring>  // For std::memcmp
 
 // Note: immer::persist is experimental and may require additional setup
 // For now, we'll use cereal directly with proper node serialization
@@ -57,6 +58,11 @@ public:
     using Node = typename Zipper::node_type;
     using State = PersistentZipperState<Zipper>;
     
+    // Magic bytes for format detection
+    static constexpr char MAGIC_BINARY[] = "ZIPB";
+    static constexpr char MAGIC_JSON[] = "ZIPJ";
+    static constexpr size_t MAGIC_SIZE = 4;
+    
     // Save zipper to file - preserves ALL node data
     static void save(const Zipper& zipper, 
                      const std::string& path,
@@ -73,6 +79,9 @@ public:
         if (!os) {
             throw std::runtime_error("Cannot open file for writing: " + path);
         }
+        
+        // Write magic header for format detection
+        os.write(MAGIC_BINARY, MAGIC_SIZE);
         
         cereal::BinaryOutputArchive archive(os);
         archive(state);
@@ -94,37 +103,85 @@ public:
             throw std::runtime_error("Cannot open file for writing: " + path);
         }
         
+        // Write JSON magic header for format detection
+        os.write(MAGIC_JSON, MAGIC_SIZE);
+        
         cereal::JSONOutputArchive archive(os);
         archive(state);
     }
     
-    // Load zipper from file - restores ALL node data
+    // Load zipper with automatic format detection
     static Zipper load(const std::string& path) {
         std::ifstream is(path, std::ios::binary);
         if (!is) {
             throw std::runtime_error("Cannot open file for reading: " + path);
         }
         
-        State state;
-        cereal::BinaryInputArchive archive(is);
-        archive(state);
+        // Read magic header to detect format
+        char magic[MAGIC_SIZE];
+        is.read(magic, MAGIC_SIZE);
         
-        // Reconstruct zipper at saved position
-        Zipper result{state.root};
-        
-        // Navigate to saved focus position
-        for (size_t idx : state.path_to_focus) {
-            result = result.down(idx);
+        if (std::memcmp(magic, MAGIC_BINARY, MAGIC_SIZE) == 0) {
+            // Binary format
+            State state;
+            cereal::BinaryInputArchive archive(is);
+            archive(state);
+            
+            // Reconstruct zipper at saved position
+            Zipper result{state.root};
+            for (size_t idx : state.path_to_focus) {
+                result = result.down(idx);
+            }
+            return result;
+            
+        } else if (std::memcmp(magic, MAGIC_JSON, MAGIC_SIZE) == 0) {
+            // JSON format - close binary stream and reopen as text
+            is.close();
+            std::ifstream js(path);
+            js.seekg(MAGIC_SIZE);  // Skip magic header
+            
+            State state;
+            cereal::JSONInputArchive archive(js);
+            archive(state);
+            
+            // Reconstruct zipper at saved position
+            Zipper result{state.root};
+            for (size_t idx : state.path_to_focus) {
+                result = result.down(idx);
+            }
+            return result;
+            
+        } else {
+            // Legacy format without magic header - assume binary
+            is.seekg(0);  // Reset to beginning
+            
+            State state;
+            cereal::BinaryInputArchive archive(is);
+            archive(state);
+            
+            // Reconstruct zipper at saved position
+            Zipper result{state.root};
+            for (size_t idx : state.path_to_focus) {
+                result = result.down(idx);
+            }
+            return result;
         }
-        
-        return result;
     }
     
-    // Load from JSON
+    // Load from JSON explicitly
     static Zipper load_json(const std::string& path) {
         std::ifstream is(path);
         if (!is) {
             throw std::runtime_error("Cannot open file for reading: " + path);
+        }
+        
+        // Check for magic header
+        char magic[MAGIC_SIZE];
+        is.read(magic, MAGIC_SIZE);
+        
+        if (std::memcmp(magic, MAGIC_JSON, MAGIC_SIZE) != 0) {
+            // No magic or wrong magic - reset stream
+            is.seekg(0);
         }
         
         State state;
@@ -149,9 +206,29 @@ public:
             throw std::runtime_error("Cannot open file for reading: " + path);
         }
         
+        // Read magic header to detect format
+        char magic[MAGIC_SIZE];
+        is.read(magic, MAGIC_SIZE);
+        
         State state;
-        cereal::BinaryInputArchive archive(is);
-        archive(state);
+        
+        if (std::memcmp(magic, MAGIC_BINARY, MAGIC_SIZE) == 0) {
+            // Binary format
+            cereal::BinaryInputArchive archive(is);
+            archive(state);
+        } else if (std::memcmp(magic, MAGIC_JSON, MAGIC_SIZE) == 0) {
+            // JSON format - close binary stream and reopen as text
+            is.close();
+            std::ifstream js(path);
+            js.seekg(MAGIC_SIZE);  // Skip magic header
+            cereal::JSONInputArchive archive(js);
+            archive(state);
+        } else {
+            // Legacy format without magic header - assume binary
+            is.seekg(0);  // Reset to beginning
+            cereal::BinaryInputArchive archive(is);
+            archive(state);
+        }
         
         return state.session_id;
     }

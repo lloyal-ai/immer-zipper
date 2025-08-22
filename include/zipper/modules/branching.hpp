@@ -6,6 +6,7 @@
 
 #include "../core/zipper.hpp"
 #include "../core/history.hpp"
+#include "../core/traits.hpp"
 #include <immer/map.hpp>
 #include <immer/set.hpp>
 #include <immer/vector.hpp>
@@ -145,15 +146,18 @@ private:
         // 2. If only one changed from base, take that change
         // 3. Otherwise, prefer ours (could be configurable)
         
-        if (&ours.root().get() == &theirs.root().get()) {
+        // Use NodeTraits for proper handle equality
+        using NodeTr = NodeTraits<node_type>;
+        
+        if (NodeTr::handle_equal(ours.root(), theirs.root())) {
             return ours;  // No conflict
         }
         
-        if (&ours.root().get() == &base.root().get()) {
+        if (NodeTr::handle_equal(ours.root(), base.root())) {
             return theirs;  // Only theirs changed
         }
         
-        if (&theirs.root().get() == &base.root().get()) {
+        if (NodeTr::handle_equal(theirs.root(), base.root())) {
             return ours;  // Only ours changed
         }
         

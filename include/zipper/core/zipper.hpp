@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <functional>
 #include <concepts>
+#include <optional>
 
 namespace zipper {
 
@@ -296,6 +297,51 @@ public:
     
     // Additional accessors for compatibility
     Node focus_value() const { return focus(); }
+    
+    // --------- Non-throwing Navigation (try_ methods) ---------
+    
+    // Try to move down to child at index - returns nullopt if out of bounds
+    std::optional<Zipper> try_down(std::size_t idx = 0) const noexcept {
+        const auto& kids = HA::deref(focus_).children();
+        if (idx >= kids.size()) {
+            return std::nullopt;
+        }
+        return Zipper{ kids[idx], crumbs_.push_back(breadcrumb{focus_, idx}), state_ };
+    }
+    
+    // Try to move up - returns nullopt if at root
+    std::optional<Zipper> try_up() const noexcept {
+        if (crumbs_.empty()) {
+            return std::nullopt;
+        }
+        const auto& c = crumbs_.back();
+        return Zipper{ c.parent, crumbs_.take(crumbs_.size()-1), state_ };
+    }
+    
+    // Try to move left - returns nullopt if no left sibling
+    std::optional<Zipper> try_left() const noexcept {
+        if (crumbs_.empty()) return std::nullopt;
+        const auto& c = crumbs_.back();
+        if (c.idx == 0) return std::nullopt;
+        
+        // Use try_up and try_down to chain safely
+        auto parent = try_up();
+        if (!parent) return std::nullopt;
+        return parent->try_down(c.idx - 1);
+    }
+    
+    // Try to move right - returns nullopt if no right sibling
+    std::optional<Zipper> try_right() const noexcept {
+        if (crumbs_.empty()) return std::nullopt;
+        const auto& c = crumbs_.back();
+        const auto& sibs = HA::deref(c.parent).children();
+        if (c.idx + 1 >= sibs.size()) return std::nullopt;
+        
+        // Use try_up and try_down to chain safely
+        auto parent = try_up();
+        if (!parent) return std::nullopt;
+        return parent->try_down(c.idx + 1);
+    }
 
 private:
     using HA = HandleAccess<Node>;

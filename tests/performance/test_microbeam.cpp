@@ -41,19 +41,8 @@ struct zipper::NodeModel<TokenNode> {
     }
 };
 
-// Extend TokenNode to work with zipper
-template<>
-struct zipper::HandleAccess<TokenNode> {
-    using handle = std::shared_ptr<TokenNode>;
-    
-    static handle make(const TokenNode& node) {
-        return std::make_shared<TokenNode>(node);
-    }
-    
-    static const TokenNode& deref(const handle& h) {
-        return *h;
-    }
-};
+// Note: We don't need to specialize HandleAccess - it will use the default
+// implementation based on NodeModel
 
 // Convert std::vector to immer::vector for children
 namespace {

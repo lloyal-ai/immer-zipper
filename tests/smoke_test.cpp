@@ -12,7 +12,7 @@
 #include <zipper/core/history.hpp>
 
 // All modules (always included - no longer optional)
-#include <zipper/modules/serialization.hpp>
+#include <zipper/modules/persistence.hpp>
 #include <zipper/modules/snapshots.hpp>
 #include <zipper/modules/transients.hpp>
 #include <zipper/modules/branching.hpp>

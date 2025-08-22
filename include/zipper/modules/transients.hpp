@@ -2,6 +2,7 @@
 
 #include "../core/zipper_config.hpp"
 #include "../core/zipper.hpp"
+#include "../core/concepts.hpp"
 #include <immer/vector_transient.hpp>
 #include <immer/detail/util.hpp>
 #include <functional>
@@ -185,7 +186,8 @@ private:
                 // Find index of current in parent's children
                 size_t idx = 0;
                 for (const auto& child : parent.focus().children()) {
-                    if (child.get() == current.focus_handle().get()) {
+                    // Compare handles directly - they should have equality operators
+                    if (child == current.focus_handle()) {
                         break;
                     }
                     idx++;
@@ -297,8 +299,8 @@ private:
                 // Replace current frame with sibling
                 current = Frame{
                     new_idx,
-                    sibling.get(),
-                    sibling->children().transient(),
+                    HA::deref(sibling),
+                    HA::deref(sibling).children().transient(),
                     false
                 };
             }
@@ -317,8 +319,8 @@ private:
                 // Replace current frame with sibling
                 current = Frame{
                     new_idx,
-                    sibling.get(),
-                    sibling->children().transient(),
+                    HA::deref(sibling),
+                    HA::deref(sibling).children().transient(),
                     false
                 };
             }
@@ -389,6 +391,11 @@ private:
         
         // Single bottom-up rebuild on commit - THE MAGIC!
         Zipper commit() {
+            // No-op elision: if nothing is dirty, return the original
+            if (!is_dirty()) {
+                return root_snapshot_;
+            }
+            
             // Walk spine bottom to top, rebuilding only dirty frames
             std::optional<handle> rebuilt_child;
             

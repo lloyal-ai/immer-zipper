@@ -139,6 +139,13 @@ struct zipper::NodeTraits<TestNode> {
     static TestNode make_node_with_id(const std::string& id) {
         return TestNode{id, 0, {}, ""};
     }
+    
+    // Add handle_equal for branching module compatibility
+    template<typename Handle>
+    static bool handle_equal(const Handle& a, const Handle& b) {
+        // Use pointer comparison for immer::box handles
+        return zipper::HandleAccess<TestNode>::pointer_equal(a, b);
+    }
 };
 
 // No longer needed - cereal serialization handles this via TestNode::serialize()

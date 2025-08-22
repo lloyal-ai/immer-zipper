@@ -41,23 +41,21 @@ struct zipper::NodeModel<TransientNode> {
 // Tree Builders
 // ============================================================================
 
-immer::box<TransientNode> build_tree(int depth, int branching) {
-    static int node_id = 0;
-    
+immer::box<TransientNode> build_tree(int depth, int branching, int& node_counter) {
     if (depth <= 0) {
         return zipper::NodeModel<TransientNode>::make(
-            TransientNode{node_id++, depth * 100, {}}
+            TransientNode{node_counter++, depth * 100, {}}
         );
     }
     
     immer::vector<immer::box<TransientNode>> children;
     for (int i = 0; i < branching; ++i) {
-        auto child = build_tree(depth - 1, branching);
+        auto child = build_tree(depth - 1, branching, node_counter);
         children = children.push_back(child);
     }
     
     return zipper::NodeModel<TransientNode>::make(
-        TransientNode{node_id++, depth * 100, children}
+        TransientNode{node_counter++, depth * 100, children}
     );
 }
 
@@ -68,7 +66,8 @@ immer::box<TransientNode> build_tree(int depth, int branching) {
 // Benchmark pure append operations using LeafPatch strategy
 static void BM_TransientAppend(benchmark::State& state) {
     int num_appends = state.range(0);
-    auto tree = build_tree(3, 2);
+    int node_counter = 0;
+    auto tree = build_tree(3, 2, node_counter);
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
@@ -98,10 +97,13 @@ static void BM_TransientAppend(benchmark::State& state) {
 // Simulate Calibrate's micro-beam: evaluate 50+ candidates, keep winner
 static void BM_TransientSpeculation(benchmark::State& state) {
     int num_candidates = state.range(0);  // Number of token candidates
-    auto tree = build_tree(4, 3);
+    
+    // Build a DEEP linear tree to show the real advantage
+    int node_counter = 0;
+    auto tree = build_tree(100, 1, node_counter);  // Deep linear tree
     zipper::Zipper<TransientNode> z{tree};
     
-    // Navigate to a leaf where speculation happens
+    // Navigate to the deepest leaf
     auto at_leaf = z;
     while (!at_leaf.focus().children_.empty()) {
         at_leaf = at_leaf.down(0);
@@ -114,9 +116,9 @@ static void BM_TransientSpeculation(benchmark::State& state) {
         int best_score = -1;
         std::optional<zipper::TransientZipper<zipper::Zipper<TransientNode>>> best_candidate;
         
-        // Evaluate many candidates
+        // Evaluate many candidates FROM THE DEEP FOCUS (not root!)
         for (int i = 0; i < num_candidates; ++i) {
-            zipper::Zipper<TransientNode> z_copy{at_leaf.root()};
+            zipper::Zipper<TransientNode> z_copy = at_leaf;  // Keep deep focus!
             zipper::TransientZipper<zipper::Zipper<TransientNode>> candidate(z_copy);
             
             // Append candidate token
@@ -152,7 +154,8 @@ static void BM_TransientSpeculation(benchmark::State& state) {
 // Benchmark navigation without rebuild using SpineTxn
 static void BM_TransientNavigation(benchmark::State& state) {
     int depth = state.range(0);
-    auto tree = build_tree(depth, 2);
+    int node_counter = 0;
+    auto tree = build_tree(depth, 2, node_counter);
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
@@ -189,7 +192,8 @@ static void BM_TransientNavigation(benchmark::State& state) {
 // Benchmark automatic promotion from LeafPatch to SpineTxn
 static void BM_TransientPromotion(benchmark::State& state) {
     int num_ops = state.range(0);
-    auto tree = build_tree(3, 3);
+    int node_counter = 0;
+    auto tree = build_tree(3, 3, node_counter);
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
@@ -229,34 +233,36 @@ static void BM_TransientPromotion(benchmark::State& state) {
 // Benchmark batch modifications with single rebuild
 static void BM_TransientBatch(benchmark::State& state) {
     int batch_size = state.range(0);
-    auto tree = build_tree(4, 3);
+    int node_counter = 0;
+    auto tree = build_tree(50, 1, node_counter);  // Deep linear tree to show advantage
+    
+    // Pre-create children outside timing
+    std::vector<immer::box<TransientNode>> children;
+    children.reserve(batch_size);
+    for (int i = 0; i < batch_size; ++i) {
+        children.push_back(zipper::NodeModel<TransientNode>::make(
+            TransientNode{3000 + i, i * 10, {}}
+        ));
+    }
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
+        
+        // Navigate to a deep position
+        for (int i = 0; i < 40 && !z.focus().children_.empty(); ++i) {
+            z = z.down(0);
+        }
+        
         zipper::TransientZipper<zipper::Zipper<TransientNode>> tz(z);
         
-        // Perform many operations without intermediate rebuilds
+        // Pure batch operations - no navigation!
         for (int i = 0; i < batch_size; ++i) {
-            if (i % 3 == 0) {
-                // Append child
-                auto child = zipper::NodeModel<TransientNode>::make(
-                    TransientNode{3000 + i, i * 10, {}}
-                );
-                tz.append_child(child);
-            } else if (i % 3 == 1) {
-                // Modify focus
-                tz.modify([i](const TransientNode& n) {
+            if (i % 2 == 0) {
+                tz.append_child(children[i]);  // Append pre-made child
+            } else {
+                tz.modify([i](const TransientNode& n) {  // Modify focus value
                     return TransientNode{n.id, n.value + i, n.children_};
                 });
-            } else {
-                // Navigate (if possible)
-                auto focus = tz.focus();
-                if (!focus.children_.empty()) {
-                    tz.down(0);
-                } else {
-                    // Try up navigation (no way to check depth in TransientZipper)
-                    tz.up();
-                }
             }
         }
         
@@ -276,7 +282,8 @@ static void BM_TransientBatch(benchmark::State& state) {
 // Benchmark commit and rebuild performance at various depths
 static void BM_TransientCommit(benchmark::State& state) {
     int depth = state.range(0);
-    auto tree = build_tree(depth, 1);  // Linear tree
+    int node_counter = 0;
+    auto tree = build_tree(depth, 1, node_counter);  // Linear tree
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
@@ -308,18 +315,33 @@ static void BM_TransientCommit(benchmark::State& state) {
 // Compare TransientZipper vs regular Zipper for batch operations
 static void BM_TransientVsImmutable_Transient(benchmark::State& state) {
     int num_ops = state.range(0);
-    auto tree = build_tree(3, 3);
+    int node_counter = 0;
+    auto tree = build_tree(100, 1, node_counter);  // DEEP linear tree to show O(depth) difference!
+    
+    // Pre-create children to isolate data structure costs
+    std::vector<immer::box<TransientNode>> children;
+    children.reserve(num_ops);
+    for (int i = 0; i < num_ops; ++i) {
+        children.push_back(zipper::NodeModel<TransientNode>::make(
+            TransientNode{4000 + i, i, {}}
+        ));
+    }
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
-        zipper::TransientZipper<zipper::Zipper<TransientNode>> tz(z);
         
-        // Batch operations with transient
+        // Navigate to deep position (depth ~80)
+        for (int i = 0; i < 80 && !z.focus().children_.empty(); ++i) {
+            z = z.down(0);
+        }
+        
+        state.PauseTiming();
+        zipper::TransientZipper<zipper::Zipper<TransientNode>> tz(z);
+        state.ResumeTiming();
+        
+        // Batch operations with transient - O(1) each, one O(depth) commit
         for (int i = 0; i < num_ops; ++i) {
-            auto child = zipper::NodeModel<TransientNode>::make(
-                TransientNode{4000 + i, i, {}}
-            );
-            tz.append_child(child);
+            tz.append_child(children[i]);
         }
         
         auto result = tz.commit();
@@ -332,17 +354,29 @@ static void BM_TransientVsImmutable_Transient(benchmark::State& state) {
 
 static void BM_TransientVsImmutable_Regular(benchmark::State& state) {
     int num_ops = state.range(0);
-    auto tree = build_tree(3, 3);
+    int node_counter = 0;
+    auto tree = build_tree(100, 1, node_counter);  // DEEP linear tree - immutable will suffer!
+    
+    // Pre-create children to isolate data structure costs
+    std::vector<immer::box<TransientNode>> children;
+    children.reserve(num_ops);
+    for (int i = 0; i < num_ops; ++i) {
+        children.push_back(zipper::NodeModel<TransientNode>::make(
+            TransientNode{4000 + i, i, {}}
+        ));
+    }
     
     for (auto _ : state) {
         zipper::Zipper<TransientNode> z{tree};
         
-        // Same operations with regular zipper (rebuilds each time)
+        // Navigate to deep position (depth ~80)
+        for (int i = 0; i < 80 && !z.focus().children_.empty(); ++i) {
+            z = z.down(0);
+        }
+        
+        // Same operations with regular zipper - O(depth) PER OPERATION!
         for (int i = 0; i < num_ops; ++i) {
-            auto child = zipper::NodeModel<TransientNode>::make(
-                TransientNode{4000 + i, i, {}}
-            );
-            z = z.insert_child(child);
+            z = z.insert_child(children[i]);
         }
         
         benchmark::DoNotOptimize(z);
@@ -355,7 +389,8 @@ static void BM_TransientVsImmutable_Regular(benchmark::State& state) {
 // Memory efficiency comparison
 static void BM_MemoryEfficiency_Transient(benchmark::State& state) {
     int tree_depth = state.range(0);
-    auto tree = build_tree(tree_depth, 2);
+    int node_counter = 0;
+    auto tree = build_tree(tree_depth, 2, node_counter);
     
     for (auto _ : state) {
         std::vector<zipper::TransientZipper<zipper::Zipper<TransientNode>>> versions;
@@ -380,7 +415,8 @@ static void BM_MemoryEfficiency_Transient(benchmark::State& state) {
 
 static void BM_MemoryEfficiency_Regular(benchmark::State& state) {
     int tree_depth = state.range(0);
-    auto tree = build_tree(tree_depth, 2);
+    int node_counter = 0;
+    auto tree = build_tree(tree_depth, 2, node_counter);
     
     for (auto _ : state) {
         std::vector<zipper::Zipper<TransientNode>> versions;

@@ -62,6 +62,21 @@ struct NodeTraits {
             return false;  // Fall back to structural equality
         }
     }
+    
+    // Unified handle equality that works with any handle type
+    template<typename Handle>
+    static bool handle_equal(const Handle& a, const Handle& b) {
+        if constexpr (supports_pointer_identity) {
+            // Use pointer comparison if stable
+            return HandleAccess<Node>::pointer_equal(a, b);
+        } else {
+            // Fall back to structural equality
+            return structurally_equal(
+                HandleAccess<Node>::deref(a),
+                HandleAccess<Node>::deref(b)
+            );
+        }
+    }
 };
 
 // ============================================================================
