@@ -419,7 +419,7 @@ BENCHMARK(BM_TransientSpeculation)
 
 // SpineTxn navigation
 BENCHMARK(BM_TransientNavigation)
-    ->Arg(5)->Arg(10)->Arg(20)->Arg(50)->Arg(100)
+    ->Arg(5)->Arg(10)->Arg(15)->Arg(18)->Arg(20)  // Safe depths for binary trees (2^20 = ~1M nodes)
     ;
 
 // Mode promotion
