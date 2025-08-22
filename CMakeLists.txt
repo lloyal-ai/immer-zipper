@@ -42,6 +42,10 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(immer)
 
 # ALWAYS include cereal for serialization (no longer optional!)
+set(SKIP_PERFORMANCE_COMPARISON ON CACHE BOOL "")
+set(BUILD_SANDBOX OFF CACHE BOOL "")
+set(BUILD_DOC OFF CACHE BOOL "")
+set(BUILD_TESTS OFF CACHE BOOL "")
 FetchContent_Declare(
     cereal
     GIT_REPOSITORY https://github.com/USCiLab/cereal.git
@@ -97,6 +101,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Ensure C++20 is used for all targets
+add_compile_options(-std=c++20)
+
 # ============================================================================
 # Coverage Configuration
 # ============================================================================
@@ -142,8 +149,9 @@ if(ZIPPER_BUILD_TESTS)
     enable_testing()
     include(CTest)
     
-    # Single comprehensive test executable
+    # Unit tests with Catch2
     if(TARGET Catch2::Catch2WithMain)
+        # Main unit test suite
         add_executable(zipper_tests
             tests/test_main.cpp
             tests/unit/test_invariants.cpp
@@ -152,17 +160,19 @@ if(ZIPPER_BUILD_TESTS)
             immer-zipper
             Catch2::Catch2WithMain
         )
+        target_compile_features(zipper_tests PRIVATE cxx_std_20)
         add_test(NAME zipper_tests COMMAND zipper_tests)
         set_tests_properties(zipper_tests PROPERTIES LABELS "unit;catch2")
     endif()
     
     # Integration Tests
-    # Smoke test - verifies all patterns are available
-    add_executable(test_integration_smoke tests/integration/test_smoke.cpp)
+    # Integration smoke test - verifies all patterns are available (Catch2)
+    add_executable(test_integration_smoke tests/integration/test_smoke_catch2.cpp)
     target_link_libraries(test_integration_smoke PRIVATE 
         immer-zipper
-        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
+        Catch2::Catch2WithMain
     )
+    target_compile_features(test_integration_smoke PRIVATE cxx_std_20)
     add_test(NAME integration_smoke COMMAND test_integration_smoke)
     set_tests_properties(integration_smoke PROPERTIES LABELS "integration;smoke;catch2")
     
@@ -176,69 +186,99 @@ if(ZIPPER_BUILD_TESTS)
     # target_link_libraries(test_session_semantics PRIVATE immer-zipper)
     # add_test(NAME session_semantics COMMAND test_session_semantics)
     
-    # Batch helpers performance patterns test
+    # Batch helpers test is already using Catch2
     add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
     target_link_libraries(test_batch_helpers PRIVATE 
         immer-zipper
-        $<$<TARGET_EXISTS:Catch2::Catch2WithMain>:Catch2::Catch2WithMain>
+        Catch2::Catch2WithMain
     )
+    target_compile_features(test_batch_helpers PRIVATE cxx_std_20)
     add_test(NAME batch_helpers COMMAND test_batch_helpers)
     set_tests_properties(batch_helpers PROPERTIES LABELS "integration;performance;catch2")
     
-    # Micro-beam performance test for Calibrate
-    add_executable(test_microbeam tests/performance/test_microbeam.cpp)
-    target_link_libraries(test_microbeam PRIVATE immer-zipper)
+    # Micro-beam performance test for Calibrate (simplified Catch2)
+    add_executable(test_microbeam tests/performance/test_microbeam_catch2.cpp)
+    target_link_libraries(test_microbeam PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_microbeam PRIVATE cxx_std_20)
     add_test(NAME microbeam_performance COMMAND test_microbeam)
-    set_tests_properties(microbeam_performance PROPERTIES LABELS "performance;calibrate")
+    set_tests_properties(microbeam_performance PROPERTIES LABELS "performance;calibrate;catch2")
     
-    # API Contract Test - verifies exact API surface
-    add_executable(test_api_contract tests/api_contract_test.cpp)
-    target_link_libraries(test_api_contract PRIVATE immer-zipper)
+    # Full microbeam performance test (matches original)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/performance/test_microbeam_performance_catch2.cpp)
+        add_executable(test_microbeam_full tests/performance/test_microbeam_performance_catch2.cpp)
+        target_link_libraries(test_microbeam_full PRIVATE 
+            immer-zipper
+            Catch2::Catch2WithMain
+        )
+        target_compile_features(test_microbeam_full PRIVATE cxx_std_20)
+        add_test(NAME microbeam_full COMMAND test_microbeam_full)
+        set_tests_properties(microbeam_full PROPERTIES LABELS "performance;calibrate;catch2;full")
+    endif()
+    
+    # API Contract Test - verifies exact API surface (Catch2)
+    add_executable(test_api_contract tests/api_contract_test_catch2.cpp)
+    target_link_libraries(test_api_contract PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_api_contract PRIVATE cxx_std_20)
     add_test(NAME api_contract COMMAND test_api_contract)
-    set_tests_properties(api_contract PROPERTIES LABELS "unit;contract")
+    set_tests_properties(api_contract PROPERTIES LABELS "unit;contract;catch2")
     
-    # Legacy smoke test (to be removed)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_test.cpp)
-        add_executable(test_smoke tests/smoke_test.cpp)
-        target_link_libraries(test_smoke PRIVATE immer-zipper)
-        add_test(NAME smoke_test COMMAND test_smoke)
-        set_tests_properties(smoke_test PROPERTIES LABELS "smoke")
-    endif()
+    # Smoke test - verifies all modules compile and work (Catch2)
+    add_executable(test_smoke tests/smoke_test_catch2.cpp)
+    target_link_libraries(test_smoke PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_smoke PRIVATE cxx_std_20)
+    add_test(NAME smoke_test COMMAND test_smoke)
+    set_tests_properties(smoke_test PROPERTIES LABELS "smoke;catch2")
     
-    # Legacy all_modules test (to be removed)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_all_modules.cpp)
-        add_executable(test_all_modules tests/integration/test_all_modules.cpp)
-        target_link_libraries(test_all_modules PRIVATE immer-zipper)
-        add_test(NAME all_modules COMMAND test_all_modules)
-        set_tests_properties(all_modules PROPERTIES LABELS "integration;comprehensive")
-    endif()
-    
-    # Persistence test - verifies new persistence module
-    add_executable(test_persistence_simple tests/integration/test_persistence_simple.cpp)
-    target_link_libraries(test_persistence_simple PRIVATE immer-zipper)
+    # Persistence test - verifies new persistence module (Catch2)
+    add_executable(test_persistence_simple tests/integration/test_persistence_simple_catch2.cpp)
+    target_link_libraries(test_persistence_simple PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_persistence_simple PRIVATE cxx_std_20)
     add_test(NAME persistence_simple COMMAND test_persistence_simple)
-    set_tests_properties(persistence_simple PROPERTIES LABELS "integration;persistence")
+    set_tests_properties(persistence_simple PROPERTIES LABELS "integration;persistence;catch2")
     
-    # Performance tests
-    add_executable(test_deep_trees tests/performance/test_deep_trees.cpp)
-    target_link_libraries(test_deep_trees PRIVATE immer-zipper)
+    # Performance tests (Catch2)
+    add_executable(test_deep_trees tests/performance/test_deep_trees_catch2.cpp)
+    target_link_libraries(test_deep_trees PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_deep_trees PRIVATE cxx_std_20)
     add_test(NAME deep_trees COMMAND test_deep_trees)
-    set_tests_properties(deep_trees PROPERTIES LABELS "performance")
+    set_tests_properties(deep_trees PROPERTIES LABELS "performance;catch2")
     
-    add_executable(test_complex_trees tests/performance/test_complex_trees.cpp)
-    target_link_libraries(test_complex_trees PRIVATE immer-zipper)
+    add_executable(test_complex_trees tests/performance/test_complex_trees_catch2.cpp)
+    target_link_libraries(test_complex_trees PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_complex_trees PRIVATE cxx_std_20)
     add_test(NAME complex_trees COMMAND test_complex_trees)
-    set_tests_properties(complex_trees PROPERTIES LABELS "performance")
+    set_tests_properties(complex_trees PROPERTIES LABELS "performance;catch2")
     
-    # Benchmark smoke test (only if benchmarks are built)
+    # Benchmark smoke test (only if benchmarks are built) - Catch2
     if(ZIPPER_BUILD_BENCHMARKS)
-        add_executable(test_benchmark_smoke tests/integration/test_benchmark_smoke.cpp)
-        target_link_libraries(test_benchmark_smoke PRIVATE immer-zipper)
-        target_compile_features(test_benchmark_smoke PRIVATE cxx_std_17)  # For std::filesystem
+        add_executable(test_benchmark_smoke tests/integration/test_benchmark_smoke_catch2.cpp)
+        target_link_libraries(test_benchmark_smoke PRIVATE 
+            immer-zipper
+            Catch2::Catch2WithMain
+        )
+        target_compile_features(test_benchmark_smoke PRIVATE cxx_std_20)
         add_test(NAME benchmark_smoke 
                  COMMAND test_benchmark_smoke
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-        set_tests_properties(benchmark_smoke PROPERTIES LABELS "benchmark;smoke")
+        set_tests_properties(benchmark_smoke PROPERTIES LABELS "benchmark;smoke;catch2")
     endif()
 endif()
 

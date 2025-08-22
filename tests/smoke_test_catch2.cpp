@@ -1,22 +1,15 @@
 // ============================================================================
 // SMOKE TEST - This MUST compile and run for the library to be functional
 // ============================================================================
-// This test includes ALL headers and verifies basic functionality works.
-// If this doesn't compile, the library is broken.
+// Migrated to Catch2 for better test organization and reporting
 
-#include <iostream>
-#include <cassert>
-
-// Core functionality (always included)
+#include <catch2/catch_test_macros.hpp>
 #include <zipper/core/zipper.hpp>
 #include <zipper/core/history.hpp>
-
-// All modules (always included - no longer optional)
 #include <zipper/modules/persistence.hpp>
 #include <zipper/modules/snapshots.hpp>
 #include <zipper/modules/transients.hpp>
 #include <zipper/modules/branching.hpp>
-// Note: concurrency.hpp has been removed - use immer::atom instead
 #include <immer/atom.hpp>
 
 // Test node type
@@ -30,7 +23,6 @@ struct TestNode {
         return TestNode{id, value, std::move(ch)};
     }
     
-    // Required for immer comparisons
     bool operator==(const TestNode& other) const {
         return id == other.id && value == other.value && children_ == other.children_;
     }
@@ -39,7 +31,6 @@ struct TestNode {
     }
 };
 
-// Required for zipper to work
 template<>
 struct zipper::NodeModel<TestNode> {
     using handle = immer::box<TestNode>;
@@ -50,7 +41,6 @@ struct zipper::NodeModel<TestNode> {
     }
 };
 
-// Required for some modules
 template<>
 struct zipper::NodeTraits<TestNode> {
     using model = zipper::NodeModel<TestNode>;
@@ -74,7 +64,6 @@ struct zipper::NodeTraits<TestNode> {
     }
 };
 
-// Hash function required by immer
 namespace std {
     template<>
     struct hash<TestNode> {
@@ -92,122 +81,75 @@ immer::box<TestNode> make_test_tree() {
     return zipper::NodeModel<TestNode>::make(TestNode{1, 10, {branch}});
 }
 
-int main() {
-    std::cout << "=== SMOKE TEST ===" << std::endl;
-    std::cout << "Testing configuration:" << std::endl;
+TEST_CASE("Smoke Test - All modules compile and work", "[smoke]") {
     
-    // Report which modules are enabled
-    std::cout << "  Core: YES" << std::endl;
-#ifdef ZIPPER_WITH_CONCURRENCY
-    std::cout << "  Concurrency: YES" << std::endl;
-#else
-    std::cout << "  Concurrency: NO" << std::endl;
-#endif
-#ifdef ZIPPER_WITH_SERIALIZATION
-    std::cout << "  Serialization: YES" << std::endl;
-#else
-    std::cout << "  Serialization: NO" << std::endl;
-#endif
-#ifdef ZIPPER_WITH_SNAPSHOTS
-    std::cout << "  Snapshots: YES" << std::endl;
-#else
-    std::cout << "  Snapshots: NO" << std::endl;
-#endif
-#ifdef ZIPPER_WITH_TRANSIENTS
-    std::cout << "  Transients: YES" << std::endl;
-#else
-    std::cout << "  Transients: NO" << std::endl;
-#endif
-#ifdef ZIPPER_WITH_BRANCHING
-    std::cout << "  Branching: YES" << std::endl;
-#else
-    std::cout << "  Branching: NO" << std::endl;
-#endif
-    
-    std::cout << "\n1. Testing core zipper..." << std::endl;
-    {
+    SECTION("Core zipper functionality") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> z{tree};
         
-        // Test navigation
-        auto down = z.down(0);
-        assert(down.focus().id == 2);
+        SECTION("Navigation works") {
+            auto down = z.down(0);
+            REQUIRE(down.focus().id == 2);
+            
+            auto up = down.up();
+            REQUIRE(up.focus().id == 1);
+        }
         
-        auto up = down.up();
-        assert(up.focus().id == 1);
-        
-        // Test modification
-        auto modified = z.modify_focus([](const TestNode& n) {
-            return TestNode{n.id, n.value * 2, n.children_};
-        });
-        assert(modified.focus().value == 20);
-        
-        std::cout << "  ✓ Core zipper works" << std::endl;
+        SECTION("Modification works") {
+            auto modified = z.modify_focus([](const TestNode& n) {
+                return TestNode{n.id, n.value * 2, n.children_};
+            });
+            REQUIRE(modified.focus().value == 20);
+        }
     }
     
-    std::cout << "\n2. Testing history..." << std::endl;
-    {
+    SECTION("History module") {
         zipper::History<int> history(5);
         history.push(1);
         history.push(2);
         history.push(3);
         
         auto prev = history.undo();
-        assert(prev && *prev == 2);
+        REQUIRE(prev.has_value());
+        REQUIRE(*prev == 2);
         
         auto next = history.redo();
-        assert(next && *next == 3);
-        
-        std::cout << "  ✓ History works" << std::endl;
+        REQUIRE(next.has_value());
+        REQUIRE(*next == 3);
     }
     
-    // Concurrency via immer::atom (ConcurrentZipper removed)
-    std::cout << "\n3. Testing thread-safety with immer::atom..." << std::endl;
-    {
+    SECTION("Thread-safety with immer::atom") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> initial{tree};
-        immer::atom<immer::box<zipper::Zipper<TestNode>>> atomic_z{immer::box<zipper::Zipper<TestNode>>(initial)};
+        immer::atom<immer::box<zipper::Zipper<TestNode>>> atomic_z{
+            immer::box<zipper::Zipper<TestNode>>(initial)
+        };
         
         auto current = atomic_z.load();
-        assert((*current)->focus().id == 1);
-        
-        std::cout << "  ✓ Thread-safety via immer::atom works" << std::endl;
+        REQUIRE((*current)->focus().id == 1);
     }
     
-#ifdef ZIPPER_WITH_SERIALIZATION
-    std::cout << "\n4. Testing serialization..." << std::endl;
-    {
+    SECTION("Persistence module") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> z{tree};
         zipper::PersistentZipper<zipper::Zipper<TestNode>> pz(z, "test_session");
         
-        // Test that we can create it (actual save/load needs file I/O)
-        assert(pz.session_id() == "test_session");
-        
-        std::cout << "  ✓ Serialization module compiles" << std::endl;
+        REQUIRE(pz.session_id() == "test_session");
     }
-#endif
     
-#ifdef ZIPPER_WITH_SNAPSHOTS
-    std::cout << "\n5. Testing snapshots..." << std::endl;
-    {
+    SECTION("Snapshots module") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> z{tree};
         zipper::SnapshotManager<zipper::Zipper<TestNode>> sm;
         
         auto snap_id = sm.create_snapshot(z, "test_snap");
-        assert(!snap_id.empty());
+        REQUIRE(!snap_id.empty());
         
         auto restored = sm.restore(snap_id);
-        assert(restored.has_value());
-        
-        std::cout << "  ✓ Snapshots module works" << std::endl;
+        REQUIRE(restored.has_value());
     }
-#endif
     
-#ifdef ZIPPER_WITH_TRANSIENTS
-    std::cout << "\n6. Testing transients..." << std::endl;
-    {
+    SECTION("Transients module") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> z{tree};
         zipper::TransientZipper<zipper::Zipper<TestNode>> tz(z);
@@ -218,29 +160,18 @@ int main() {
         });
         auto result = tz.commit();
         
-        assert(result.focus().value == 30);
-        
-        std::cout << "  ✓ Transients module works" << std::endl;
+        REQUIRE(result.focus().value == 30);
     }
-#endif
     
-#ifdef ZIPPER_WITH_BRANCHING
-    std::cout << "\n7. Testing branching..." << std::endl;
-    {
+    SECTION("Branching module") {
         auto tree = make_test_tree();
         zipper::Zipper<TestNode> z{tree};
         zipper::BranchingZipper<zipper::Zipper<TestNode>> bz(z);
         
         auto branch_id = bz.create_branch("test_branch");
-        assert(!branch_id.empty());
+        REQUIRE(!branch_id.empty());
         
         bool switched = bz.checkout(branch_id);
-        assert(switched);
-        
-        std::cout << "  ✓ Branching module works" << std::endl;
+        REQUIRE(switched);
     }
-#endif
-    
-    std::cout << "\n=== ALL SMOKE TESTS PASSED ===" << std::endl;
-    return 0;
 }
