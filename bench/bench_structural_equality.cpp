@@ -5,7 +5,8 @@
 // Compares behavior with and without proper no-op detection
 
 #include <benchmark/benchmark.h>
-#include <zipper/zipper.hpp>
+#include <zipper/core/zipper.hpp>
+#include <zipper/core/traits.hpp>
 #include <random>
 #include <string>
 

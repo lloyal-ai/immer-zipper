@@ -97,19 +97,15 @@ Real-world tree patterns:
 - `BM_TreeTransformation`: Tree transformations
 - `BM_ManySiblings`: Performance with many siblings
 
-### 6. ImmerZipper Facade (`bench_facade.cpp`)
-Tests the unified facade interface:
-- `BM_SessionCreation`: Session creation overhead
-- `BM_SessionSharing`: Copy semantics and shared state
-- `BM_ForkValue`: Immutable fork for pure computation
-- `BM_ForkSession`: Independent session creation
-- `BM_VersionTracking`: Version increment overhead
-- `BM_NoOpDetection`: Structural equality optimization
-- `BM_StructuralEquality`: Equality comparison performance
-- `BM_FocusHandle/FocusValue`: Access method comparison
-- `BM_HistoryUndo/Redo`: Time-travel performance
-- `BM_WaitForChange`: Change detection blocking
-- `BM_ConcurrentSessions`: Multiple session coordination
+### 6. TransientZipper (`bench_transient.cpp`)
+Tests transient performance optimizations:
+- `BM_TransientAppend`: LeafPatch append operations
+- `BM_TransientSpeculation`: Micro-beam speculation pattern
+- `BM_TransientNavigation`: SpineTxn navigation without rebuild
+- `BM_TransientPromotion`: LeafPatch to SpineTxn promotion
+- `BM_TransientBatch`: Batch operations performance
+- `BM_TransientCommit`: Commit and rebuild performance
+- `BM_TransientVsImmutable`: Comparison with regular Zipper
 
 ### 7. Combined Suite (`bench_main.cpp`)
 All core benchmarks in a single executable for comprehensive testing.

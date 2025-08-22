@@ -10,6 +10,7 @@
 #   --filter        Run specific benchmark pattern (e.g., --filter="*Navigation*")
 #   --compare       Compare against baseline (requires baseline.json)
 #   --structural    Run structural equality optimization benchmarks
+#   --transient     Run TransientZipper performance benchmarks
 
 set -e
 
@@ -25,6 +26,7 @@ BENCHMARK_ARGS=""
 OUTPUT_FORMAT=""
 FILTER=""
 STRUCTURAL_MODE=0
+TRANSIENT_MODE=0
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -54,6 +56,10 @@ while [[ $# -gt 0 ]]; do
             STRUCTURAL_MODE=1
             shift
             ;;
+        --transient)
+            TRANSIENT_MODE=1
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
             exit 1
@@ -75,7 +81,7 @@ echo -e "${GREEN}Building benchmarks...${NC}"
 cd "$BUILD_DIR"
 cmake -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON ..
 # Build all benchmark executables
-make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main bench_navigation bench_modifications bench_facade bench_structural_equality
+make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) bench_main bench_navigation bench_modifications bench_structural bench_depth bench_complex bench_structural_equality bench_transient
 
 # Check if executable exists
 if [ ! -f "bench_main" ]; then
@@ -122,6 +128,10 @@ echo ""
 if [ "$STRUCTURAL_MODE" = "1" ]; then
     BENCH_EXEC="./bench_structural_equality"
     echo -e "${YELLOW}Running structural equality optimization benchmarks...${NC}"
+    echo ""
+elif [ "$TRANSIENT_MODE" = "1" ]; then
+    BENCH_EXEC="./bench_transient"
+    echo -e "${YELLOW}Running TransientZipper performance benchmarks...${NC}"
     echo ""
 else
     BENCH_EXEC="./bench_main"
@@ -175,6 +185,18 @@ if [ "$STRUCTURAL_MODE" = "1" ]; then
     echo ""
     echo "Mixed Workload (50% no-ops):"
     ./bench_structural_equality --benchmark_filter="BM_MixedOperations.*/10/50$" --benchmark_format=console 2>/dev/null | grep "BM_MixedOperations" | head -2 || true
+elif [ "$TRANSIENT_MODE" = "1" ]; then
+    # TransientZipper performance summary
+    echo "Micro-beam Speculation (50 candidates):"
+    ./bench_transient --benchmark_filter="BM_TransientSpeculation/50$" --benchmark_format=console 2>/dev/null | grep "BM_TransientSpeculation" | head -1 || true
+    
+    echo ""
+    echo "Batch Operations (100 ops):"
+    ./bench_transient --benchmark_filter="BM_TransientBatch/100$" --benchmark_format=console 2>/dev/null | grep "BM_TransientBatch" | head -1 || true
+    
+    echo ""
+    echo "Transient vs Immutable (100 appends):"
+    ./bench_transient --benchmark_filter="BM_TransientVsImmutable.*/100$" --benchmark_format=console 2>/dev/null | grep "BM_TransientVsImmutable" | head -2 || true
 else
     # Regular benchmark summary
     echo "Navigation (Linear Trees):"
@@ -193,3 +215,4 @@ echo ""
 echo "For detailed results, run with --json or --csv option"
 echo "For full test suite including stress tests, run without --quick"
 echo "To run structural equality benchmarks, use --structural"
+echo "To run TransientZipper benchmarks, use --transient"

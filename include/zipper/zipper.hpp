@@ -25,7 +25,7 @@
 #include "core/zipper_config.hpp"
 
 // All patterns (always included - they're the whole point!)
-#include "modules/serialization.hpp"
+#include "modules/persistence.hpp"
 #include "modules/snapshots.hpp"
 #include "modules/transients.hpp"
 // Thread-safety: Use immer::atom - see docs/guides/thread-safety.md

@@ -282,9 +282,14 @@ if(ZIPPER_BUILD_BENCHMARKS)
     # Main benchmark suite
     add_executable(bench_main bench/bench_main.cpp)
     target_link_libraries(bench_main PRIVATE immer-zipper benchmark::benchmark)
+    
     # Structural equality optimization benchmarks
     add_executable(bench_structural_equality bench/bench_structural_equality.cpp)
     target_link_libraries(bench_structural_equality PRIVATE immer-zipper benchmark::benchmark)
+    
+    # TransientZipper performance benchmarks
+    add_executable(bench_transient bench/bench_transient.cpp)
+    target_link_libraries(bench_transient PRIVATE immer-zipper benchmark::benchmark)
 endif()
 
 # ============================================================================
