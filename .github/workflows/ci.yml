@@ -139,13 +139,19 @@ jobs:
       working-directory: build
       run: |
         # Create wrapper script for llvm-cov to work with lcov
-        echo '#!/bin/bash' > llvm-gcov.sh
-        echo 'exec llvm-cov-17 gcov "$@"' >> llvm-gcov.sh
+        cat > llvm-gcov.sh << 'EOF'
+        #!/bin/bash
+        exec llvm-cov-17 gcov "$@"
+        EOF
         chmod +x llvm-gcov.sh
         
-        # Generate coverage using the wrapper script
-        lcov --gcov-tool ./llvm-gcov.sh --directory . --capture --output-file coverage.info
-        lcov --gcov-tool ./llvm-gcov.sh --remove coverage.info '/usr/*' '*/build/_deps/*' '*test*' --output-file coverage.info
+        # Test the wrapper script
+        echo "Testing llvm-gcov wrapper:"
+        ./llvm-gcov.sh --version || echo "Wrapper test failed"
+        
+        # Generate coverage using the wrapper script with full path and ignore version errors
+        lcov --gcov-tool "$(pwd)/llvm-gcov.sh" --ignore-errors version --directory . --capture --output-file coverage.info
+        lcov --gcov-tool "$(pwd)/llvm-gcov.sh" --ignore-errors version --remove coverage.info '/usr/*' '*/build/_deps/*' '*test*' --output-file coverage.info
         lcov --list coverage.info
     
     - name: Upload coverage to Codecov
