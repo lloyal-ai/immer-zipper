@@ -265,14 +265,14 @@ jobs:
         
         echo "=== Running Main Benchmark Suite (CI subset) ==="
         if [ -f bench_main ]; then
-          # Filter out benchmarks with args > 10000
-          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="^((?!100000).)*$"
+          # Filter: only run benchmarks with args up to 10000
+          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000|10000)$|BM_.*/(5|15|50)$"
         fi
         
         echo "=== Running Navigation Benchmarks (CI subset) ==="
         if [ -f bench_navigation ]; then
-          # Skip the 100000 node tests
-          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_Navigate.*/[0-9]{1,4}$"
+          # Filter: only run benchmarks with args up to 1000
+          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$"
         fi
         
         echo "=== Running Modification Benchmarks ==="
@@ -287,8 +287,8 @@ jobs:
         
         echo "=== Running Depth Benchmarks (CI subset) ==="
         if [ -f bench_depth ]; then
-          # Skip the 100000 depth tests
-          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="^((?!100000).)*$"
+          # Filter: only run benchmarks with args up to 10000
+          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000|10000)$"
         fi
         
         echo "=== Running Complex Tree Benchmarks ==="
