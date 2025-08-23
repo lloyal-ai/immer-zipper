@@ -283,8 +283,8 @@ jobs:
         
         echo "=== Running Modification Benchmarks (CI subset) ==="
         if [ -f bench_modifications ]; then
-          # Filter: limit to smaller sizes
-          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" || echo "bench_modifications failed with exit code: $?"
+          # Filter: exclude BM_InsertChild/1000 which creates 1B nodes and exhausts memory
+          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$|BM_(?!InsertChild).*/(1000)$" || echo "bench_modifications failed with exit code: $?"
         fi
         
         echo "=== Running Structural Benchmarks (CI subset) ==="
