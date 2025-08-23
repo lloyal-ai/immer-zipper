@@ -272,49 +272,49 @@ jobs:
         echo "=== Running Main Benchmark Suite (CI subset) ==="
         if [ -f bench_main ]; then
           # Filter: only run benchmarks with smaller args for CI
-          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" || echo "bench_main failed with exit code: $?"
+          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_main.txt || echo "bench_main failed with exit code: $?"
         fi
         
         echo "=== Running Navigation Benchmarks (CI subset) ==="
         if [ -f bench_navigation ]; then
           # Filter: only run benchmarks with args up to 1000
-          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" || echo "bench_navigation failed with exit code: $?"
+          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_navigation.txt || echo "bench_navigation failed with exit code: $?"
         fi
         
         echo "=== Running Modification Benchmarks (CI subset) ==="
         if [ -f bench_modifications ]; then
           # Filter: exclude BM_InsertChild/1000 which creates 1B nodes and exhausts memory
-          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$|BM_(?!InsertChild).*/(1000)$" || echo "bench_modifications failed with exit code: $?"
+          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$|BM_(?!InsertChild).*/(1000)$" 2>&1 | tee bench_modifications.txt || echo "bench_modifications failed with exit code: $?"
         fi
         
         echo "=== Running Structural Benchmarks (CI subset) ==="
         if [ -f bench_structural ]; then
           # Filter: limit to smaller sizes
-          ./bench_structural --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" || echo "bench_structural failed with exit code: $?"
+          ./bench_structural --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural.txt || echo "bench_structural failed with exit code: $?"
         fi
         
         echo "=== Running Depth Benchmarks (CI subset) ==="
         if [ -f bench_depth ]; then
           # Filter: limit to smaller depths for CI
-          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000)$" || echo "bench_depth failed with exit code: $?"
+          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000)$" 2>&1 | tee bench_depth.txt || echo "bench_depth failed with exit code: $?"
         fi
         
         echo "=== Running Complex Tree Benchmarks (CI subset) ==="
         if [ -f bench_complex ]; then
           # Filter: limit to smaller sizes
-          ./bench_complex --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$" || echo "bench_complex failed with exit code: $?"
+          ./bench_complex --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$" 2>&1 | tee bench_complex.txt || echo "bench_complex failed with exit code: $?"
         fi
         
         echo "=== Running Transient Benchmarks (CI subset) ==="
         if [ -f bench_transient ]; then
           # Filter: limit to smaller sizes
-          ./bench_transient --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" || echo "bench_transient failed with exit code: $?"
+          ./bench_transient --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_transient.txt || echo "bench_transient failed with exit code: $?"
         fi
         
         echo "=== Running Structural Equality Benchmarks (CI subset) ==="
         if [ -f bench_structural_equality ]; then
           # Filter: limit to smaller sizes
-          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" || echo "bench_structural_equality failed with exit code: $?"
+          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural_equality.txt || echo "bench_structural_equality failed with exit code: $?"
         fi
         
         echo ""
