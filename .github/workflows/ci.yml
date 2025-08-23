@@ -260,44 +260,50 @@ jobs:
     - name: Run performance benchmarks
       working-directory: build
       run: |
-        echo "=== Running Main Benchmark Suite ==="
+        # Note: Limiting to smaller benchmarks (≤10000 nodes) for CI to prevent timeout
+        # Run full benchmarks locally for complete performance analysis
+        
+        echo "=== Running Main Benchmark Suite (CI subset) ==="
         if [ -f bench_main ]; then
-          ./bench_main --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          # Filter out benchmarks with args > 10000
+          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="^((?!100000).)*$"
         fi
         
-        echo "=== Running Navigation Benchmarks ==="
+        echo "=== Running Navigation Benchmarks (CI subset) ==="
         if [ -f bench_navigation ]; then
-          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          # Skip the 100000 node tests
+          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_Navigate.*/[0-9]{1,4}$"
         fi
         
         echo "=== Running Modification Benchmarks ==="
         if [ -f bench_modifications ]; then
-          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1
         fi
         
         echo "=== Running Structural Benchmarks ==="
         if [ -f bench_structural ]; then
-          ./bench_structural --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          ./bench_structural --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1
         fi
         
-        echo "=== Running Depth Benchmarks ==="
+        echo "=== Running Depth Benchmarks (CI subset) ==="
         if [ -f bench_depth ]; then
-          ./bench_depth --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          # Skip the 100000 depth tests
+          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="^((?!100000).)*$"
         fi
         
         echo "=== Running Complex Tree Benchmarks ==="
         if [ -f bench_complex ]; then
-          ./bench_complex --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          ./bench_complex --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1
         fi
         
         echo "=== Running Transient Benchmarks ==="
         if [ -f bench_transient ]; then
-          ./bench_transient --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          ./bench_transient --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1
         fi
         
         echo "=== Running Structural Equality Benchmarks ==="
         if [ -f bench_structural_equality ]; then
-          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
+          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1
         fi
     
     - name: Store benchmark results
