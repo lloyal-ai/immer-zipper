@@ -21,7 +21,7 @@ jobs:
             compiler: gcc
     
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     
     - name: Set up compiler (Ubuntu)
       if: matrix.os == 'ubuntu-latest'
@@ -69,7 +69,7 @@ jobs:
   test-all:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     
     - name: Install dependencies
       run: |
@@ -144,7 +144,7 @@ jobs:
     
     - name: Upload coverage to Codecov
       if: success()
-      uses: codecov/codecov-action@v3
+      uses: codecov/codecov-action@v4
       with:
         file: ./build/coverage.info
         flags: unittests
@@ -166,7 +166,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Catch2 Test Suite
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     
     - name: Install dependencies
       run: |
@@ -214,7 +214,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push'  # Only on push to main branches
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     
     - name: Install dependencies
       run: |
@@ -321,7 +321,7 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     
     - name: Install clang-format and clang-tidy
       run: |
