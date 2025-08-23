@@ -28,12 +28,12 @@ jobs:
       run: |
         if [ "${{ matrix.compiler }}" = "gcc" ]; then
           sudo apt-get update
-          sudo apt-get install -y g++-13
+          sudo apt-get install -y g++-13 libboost-dev
           echo "CC=gcc-13" >> $GITHUB_ENV
           echo "CXX=g++-13" >> $GITHUB_ENV
         else
           sudo apt-get update
-          sudo apt-get install -y clang-17
+          sudo apt-get install -y clang-17 libboost-dev
           echo "CC=clang-17" >> $GITHUB_ENV
           echo "CXX=clang++-17" >> $GITHUB_ENV
         fi
@@ -43,6 +43,10 @@ jobs:
       run: |
         echo "CC=clang" >> $GITHUB_ENV
         echo "CXX=clang++" >> $GITHUB_ENV
+    
+    - name: Install Boost (macOS)
+      if: matrix.os == 'macos-latest'
+      run: brew install boost
     
     - name: Configure CMake
       run: |
@@ -70,7 +74,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y g++-13 clang-17 valgrind lcov
+        sudo apt-get install -y g++-13 clang-17 valgrind lcov libboost-dev
     
     - name: Build with all features
       run: |
@@ -167,7 +171,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang-17
+        sudo apt-get install -y clang-17 libboost-dev
     
     - name: Build with Catch2 tests
       run: |
@@ -215,7 +219,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang-17
+        sudo apt-get install -y clang-17 libboost-dev
     
     - name: Build benchmarks
       run: |
