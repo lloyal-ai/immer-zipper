@@ -271,50 +271,50 @@ jobs:
         
         echo "=== Running Main Benchmark Suite (CI subset) ==="
         if [ -f bench_main ]; then
-          # Filter: only run benchmarks with smaller args for CI
-          ./bench_main --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_main.txt || echo "bench_main failed with exit code: $?"
+          # Run benchmarks and output both JSON (for regression detection) and console
+          ./bench_main --benchmark_format=json --benchmark_out=bench_main.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_main.txt || echo "bench_main failed with exit code: $?"
         fi
         
         echo "=== Running Navigation Benchmarks (CI subset) ==="
         if [ -f bench_navigation ]; then
-          # Filter: only run benchmarks with args up to 1000
-          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_navigation.txt || echo "bench_navigation failed with exit code: $?"
+          # Run benchmarks and output both JSON (for regression detection) and console
+          ./bench_navigation --benchmark_format=json --benchmark_out=bench_navigation.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|15|50|100|1000)$" 2>&1 | tee bench_navigation.txt || echo "bench_navigation failed with exit code: $?"
         fi
         
         echo "=== Running Modification Benchmarks (CI subset) ==="
         if [ -f bench_modifications ]; then
-          # Filter: exclude BM_InsertChild/1000 which creates 1B nodes and exhausts memory
-          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$|BM_(?!InsertChild).*/(1000)$" 2>&1 | tee bench_modifications.txt || echo "bench_modifications failed with exit code: $?"
+          # Run benchmarks (excluding BM_InsertChild/1000) and output JSON
+          ./bench_modifications --benchmark_format=json --benchmark_out=bench_modifications.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$|BM_(?!InsertChild).*/(1000)$" 2>&1 | tee bench_modifications.txt || echo "bench_modifications failed with exit code: $?"
         fi
         
         echo "=== Running Structural Benchmarks (CI subset) ==="
         if [ -f bench_structural ]; then
-          # Filter: limit to smaller sizes
-          ./bench_structural --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural.txt || echo "bench_structural failed with exit code: $?"
+          # Run benchmarks and output JSON
+          ./bench_structural --benchmark_format=json --benchmark_out=bench_structural.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural.txt || echo "bench_structural failed with exit code: $?"
         fi
         
         echo "=== Running Depth Benchmarks (CI subset) ==="
         if [ -f bench_depth ]; then
-          # Filter: limit to smaller depths for CI
-          ./bench_depth --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000)$" 2>&1 | tee bench_depth.txt || echo "bench_depth failed with exit code: $?"
+          # Run benchmarks and output JSON
+          ./bench_depth --benchmark_format=json --benchmark_out=bench_depth.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(10|100|1000)$" 2>&1 | tee bench_depth.txt || echo "bench_depth failed with exit code: $?"
         fi
         
         echo "=== Running Complex Tree Benchmarks (CI subset) ==="
         if [ -f bench_complex ]; then
-          # Filter: limit to smaller sizes
-          ./bench_complex --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$" 2>&1 | tee bench_complex.txt || echo "bench_complex failed with exit code: $?"
+          # Run benchmarks and output JSON
+          ./bench_complex --benchmark_format=json --benchmark_out=bench_complex.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100)$" 2>&1 | tee bench_complex.txt || echo "bench_complex failed with exit code: $?"
         fi
         
         echo "=== Running Transient Benchmarks (CI subset) ==="
         if [ -f bench_transient ]; then
-          # Filter: limit to smaller sizes
-          ./bench_transient --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_transient.txt || echo "bench_transient failed with exit code: $?"
+          # Run benchmarks and output JSON
+          ./bench_transient --benchmark_format=json --benchmark_out=bench_transient.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_transient.txt || echo "bench_transient failed with exit code: $?"
         fi
         
         echo "=== Running Structural Equality Benchmarks (CI subset) ==="
         if [ -f bench_structural_equality ]; then
-          # Filter: limit to smaller sizes
-          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural_equality.txt || echo "bench_structural_equality failed with exit code: $?"
+          # Run benchmarks and output JSON
+          ./bench_structural_equality --benchmark_format=json --benchmark_out=bench_structural_equality.json --benchmark_min_time=0.001s --benchmark_repetitions=1 --benchmark_filter="BM_.*/(5|10|50|100|1000)$" 2>&1 | tee bench_structural_equality.txt || echo "bench_structural_equality failed with exit code: $?"
         fi
         
         echo ""
@@ -322,12 +322,143 @@ jobs:
         echo "Note: Some benchmarks may have been skipped or failed due to CI resource constraints."
         echo "Run benchmarks locally for complete performance analysis."
     
-    - name: Store benchmark results
-      if: success()
+    # Process each benchmark file for regression detection
+    - name: Check Navigation Performance
+      if: success() && hashFiles('build/bench_navigation.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Navigation Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_navigation.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'  # Alert if 10% slower
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/navigation
+    
+    - name: Check Modification Performance
+      if: success() && hashFiles('build/bench_modifications.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Modification Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_modifications.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/modifications
+    
+    - name: Check Depth Performance
+      if: success() && hashFiles('build/bench_depth.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Depth Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_depth.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/depth
+    
+    - name: Check Main Performance
+      if: success() && hashFiles('build/bench_main.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Main Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_main.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/main
+    
+    - name: Check Structural Performance
+      if: success() && hashFiles('build/bench_structural.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Structural Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_structural.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/structural
+    
+    - name: Check Complex Performance
+      if: success() && hashFiles('build/bench_complex.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Complex Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_complex.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/complex
+    
+    - name: Check Transient Performance
+      if: success() && hashFiles('build/bench_transient.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Transient Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_transient.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/transient
+    
+    - name: Check Structural Equality Performance
+      if: success() && hashFiles('build/bench_structural_equality.json') != ''
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: Structural Equality Benchmarks
+        tool: 'googlecpp'
+        output-file-path: build/bench_structural_equality.json
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        alert-threshold: '110%'
+        comment-on-alert: true
+        fail-on-alert: false
+        summary-always: true
+        gh-pages-branch: gh-pages
+        benchmark-data-dir-path: dev/bench/structural_equality
+    
+    - name: Store benchmark artifacts
+      if: always()
       uses: actions/upload-artifact@v4
       with:
         name: benchmark-results
-        path: build/bench_*.txt
+        path: |
+          build/bench_*.txt
+          build/bench_*.json
         retention-days: 30
   
   # Test Summary Job
