@@ -286,7 +286,7 @@ jobs:
     
     - name: Store benchmark results
       if: success()
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v4
       with:
         name: benchmark-results
         path: build/bench_*.txt
