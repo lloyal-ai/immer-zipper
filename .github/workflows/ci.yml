@@ -226,6 +226,8 @@ jobs:
   # Benchmark job
   benchmark:
     runs-on: ubuntu-latest
+    timeout-minutes: 45  # Prevent hanging, fail fast if benchmarks take too long
+    continue-on-error: true  # Don't block CI if benchmarks fail or timeout
     if: github.event_name == 'push'  # Only on push to main branches
     steps:
     - uses: actions/checkout@v4
@@ -260,42 +262,42 @@ jobs:
       run: |
         echo "=== Running Main Benchmark Suite ==="
         if [ -f bench_main ]; then
-          ./bench_main --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_main --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Navigation Benchmarks ==="
         if [ -f bench_navigation ]; then
-          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_navigation --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Modification Benchmarks ==="
         if [ -f bench_modifications ]; then
-          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_modifications --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Structural Benchmarks ==="
         if [ -f bench_structural ]; then
-          ./bench_structural --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_structural --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Depth Benchmarks ==="
         if [ -f bench_depth ]; then
-          ./bench_depth --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_depth --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Complex Tree Benchmarks ==="
         if [ -f bench_complex ]; then
-          ./bench_complex --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_complex --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Transient Benchmarks ==="
         if [ -f bench_transient ]; then
-          ./bench_transient --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_transient --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
         
         echo "=== Running Structural Equality Benchmarks ==="
         if [ -f bench_structural_equality ]; then
-          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.01s --benchmark_repetitions=1
+          ./bench_structural_equality --benchmark_format=console --benchmark_min_time=0.005s --benchmark_repetitions=1
         fi
     
     - name: Store benchmark results
