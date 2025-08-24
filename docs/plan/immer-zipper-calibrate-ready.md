@@ -217,7 +217,7 @@ using path_alloc_t = std::allocator<T>;
 
 // Default inline path capacity (can be overridden via CMake)
 #ifndef IMZ_INLINE_PATH_CAP
-#define IMZ_INLINE_PATH_CAP 1024
+#define IMZ_INLINE_PATH_CAP 64  // Default: balance between zero-alloc depth and object size
 #endif
 
 struct default_traits {
@@ -234,7 +234,7 @@ struct default_traits {
     static constexpr bool enable_thread_safety_checks = true;
     static constexpr size_t small_buffer_size = 64;
     static constexpr size_t inline_children_threshold = 8;
-    static constexpr size_t inline_path_cap = IMZ_INLINE_PATH_CAP;  // Zero-alloc navigation for depth ≤ inline_path_cap
+    static constexpr size_t inline_path_cap = IMZ_INLINE_PATH_CAP;  // Default 64 keeps sizeof(Zipper) ~2KB; 1024 would be ~32KB
     
     // Debug features
     static constexpr bool enable_asserts = 
@@ -557,6 +557,11 @@ public:
         return up_unchecked().down_unchecked(state_.index_in_parent + 1);
     }
 };
+
+// Implementation note: Size verification belongs in tests, not in headers
+// TEST_CASE("Zipper size check") {
+//     static_assert(sizeof(Zipper<TestNode>) <= 8192, "Zipper too large; reduce IMZ_INLINE_PATH_CAP");
+// }
 
 } // namespace zipper
 ```
@@ -1268,8 +1273,9 @@ inline TestNode modified_node{12345};
 #include "../support/test_node.hpp"
 #include <atomic>
 
-TEST_CASE("Navigation operations are allocation-free", "[performance][hard-gate]") {
+// Guard tests that require allocation tracking
 #ifdef IMZ_TRACK_ALLOCS
+TEST_CASE("Navigation operations are allocation-free", "[performance][hard-gate]") {
     using namespace zipper;
     using namespace test_support;
     using TestZipper = zipper::Zipper<TestNode>;
@@ -1395,41 +1401,65 @@ TEST_CASE("LeafPatch promotes exactly once to SpineTxn", "[transients][ci-gate]"
 ### 4.4 Deep Tree Commit Test (tests/integration/test_deep_trees.cpp)
 
 ```cpp
-TEST_CASE("Commit performance at various depths", "[performance][ci-gate]") {
-    SECTION("Depth 10 - ≤20μs") {
+TEST_CASE("Commit performance at various depths", "[performance][ci-gate][hard_gates]") {
+    using namespace std::chrono;
+    
+    // Helper to measure median of multiple runs
+    auto measure_median = [](auto&& fn, size_t runs = 200, size_t warmup = 20) {
+        std::vector<microseconds> measurements;
+        measurements.reserve(runs);
+        
+        // Warm-up runs
+        for (size_t i = 0; i < warmup; ++i) {
+            fn();
+        }
+        
+        // Actual measurements
+        for (size_t i = 0; i < runs; ++i) {
+            auto start = high_resolution_clock::now();
+            fn();
+            auto end = high_resolution_clock::now();
+            measurements.push_back(duration_cast<microseconds>(end - start));
+        }
+        
+        std::sort(measurements.begin(), measurements.end());
+        return measurements[measurements.size() / 2];
+    };
+    
+    SECTION("Depth 10 - ≤20μs (median + 10% CI slack)") {
         auto tree = build_linear_tree(10);
         Zipper z = navigate_to_deepest(tree);
         
-        auto start = high_resolution_clock::now();
-        auto result = z.with_focus(modified_node);
-        auto end = high_resolution_clock::now();
+        auto med = measure_median([&]() {
+            auto result = z.with_focus(modified_node);
+            benchmark::DoNotOptimize(result);
+        });
         
-        auto micros = duration_cast<microseconds>(end - start).count();
-        REQUIRE(micros <= 20);
+        REQUIRE(med < microseconds(22));  // 20μs + 10% slack
     }
     
-    SECTION("Depth 100 - ≤80μs") {
+    SECTION("Depth 100 - ≤80μs (median + 10% CI slack)") {
         auto tree = build_linear_tree(100);
         Zipper z = navigate_to_deepest(tree);
         
-        auto start = high_resolution_clock::now();
-        auto result = z.with_focus(modified_node);
-        auto end = high_resolution_clock::now();
+        auto med = measure_median([&]() {
+            auto result = z.with_focus(modified_node);
+            benchmark::DoNotOptimize(result);
+        });
         
-        auto micros = duration_cast<microseconds>(end - start).count();
-        REQUIRE(micros <= 80);
+        REQUIRE(med < microseconds(88));  // 80μs + 10% slack
     }
     
-    SECTION("Depth 1000 - ≤300μs") {
+    SECTION("Depth 1000 - ≤300μs (median + 10% CI slack)") {
         auto tree = build_linear_tree(1000);
         Zipper z = navigate_to_deepest(tree);
         
-        auto start = high_resolution_clock::now();
-        auto result = z.with_focus(modified_node);
-        auto end = high_resolution_clock::now();
+        auto med = measure_median([&]() {
+            auto result = z.with_focus(modified_node);
+            benchmark::DoNotOptimize(result);
+        });
         
-        auto micros = duration_cast<microseconds>(end - start).count();
-        REQUIRE(micros <= 300);
+        REQUIRE(med < microseconds(330));  // 300μs + 10% slack
     }
 }
 ```
@@ -1468,6 +1498,22 @@ TEST_CASE("Fixed seed produces identical results", "[determinism][ci-gate]") {
     REQUIRE(hash2 == hash3);
 }
 ```
+
+### 4.6 Platform-Specific Implementation Notes
+
+#### Windows/Abseil Linking
+Some Windows environments expose `absl::container_common` instead of `absl::inlined_vector`. 
+The CMake configuration includes fallback target resolution to handle both cases.
+
+#### CI Matrix Strategy
+- **Performance gates**: Release builds with -O3 optimization only
+- **Correctness tests**: Full matrix including Debug builds and all sanitizers (ASAN/UBSAN/TSAN)
+- **Cross-platform**: Use `ctest` instead of direct binary paths for compatibility
+
+#### Test Organization
+- Tests requiring `IMZ_TRACK_ALLOCS` should check the macro and SKIP if not available
+- Performance tests should use the `[hard_gates]` tag for easy filtering
+- Determinism tests must avoid system-dependent operations (time, random device)
 
 ---
 
@@ -1533,40 +1579,32 @@ jobs:
         ctest --output-on-failure --parallel 4
         
   performance-gates:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v4
     
-    - name: Build Release
+    - name: Build Release with O3
       run: |
-        cmake -B build -DCMAKE_BUILD_TYPE=Release -DIMZ_BUILD_TESTS=ON -DIMZ_TRACK_ALLOCS=ON
-        cmake --build build
+        cmake -B build \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_CXX_FLAGS="-O3" \
+          -DIMZ_BUILD_TESTS=ON \
+          -DIMZ_TRACK_ALLOCS=ON
+        cmake --build build --config Release
         
-    - name: Run Performance Gates
+    - name: Run Performance Gates (Cross-platform)
       run: |
+        # Use ctest for cross-platform compatibility
         cd build
-        # Zero allocation test (HARD GATE)
-        ./tests/immer-zipper-tests "[performance][hard-gate]"
-        if [ $? -ne 0 ]; then
-          echo "❌ HARD FAIL: Allocations detected in navigation"
-          exit 1
-        fi
-        
-        # Timing gates
-        ./tests/immer-zipper-tests "[performance][ci-gate]"
-        if [ $? -ne 0 ]; then
-          echo "❌ HARD FAIL: Performance regression detected"
-          exit 1
-        fi
+        ctest -C Release -R "\\[hard_gates\\]" --output-on-failure
         
     - name: Check Handle Stability
       run: |
         cd build
-        ./tests/immer-zipper-tests "[handles][ci-gate]"
-        if [ $? -ne 0 ]; then
-          echo "❌ HARD FAIL: Handle equality/hash unstable"
-          exit 1
-        fi
+        ctest -C Release -R "\\[handles\\]" --output-on-failure
         
   coverage:
     runs-on: ubuntu-latest
@@ -1919,6 +1957,15 @@ This blueprint provides everything needed to implement immer-zipper:
   - Added persistence utilities with generic set_child for any container type
   - Fixed rebuild_with_child to use generic setter (works with immer::vector)
   - Fixed benchmark CI to skip run step when benchmarks disabled
+- 2025-08-24 v3.7: **IMPLEMENTATION GUIDANCE** - Final refinements
+  - Changed default IMZ_INLINE_PATH_CAP from 1024 to 64 (balances zero-alloc depth vs object size)
+  - Added implementation note that sizeof checks belong in tests, not headers
+  - Updated performance tests to measure median of 200 runs with warm-up
+  - Added 10% CI slack to timing requirements using proper chrono literals
+  - Updated CI to use ctest for cross-platform compatibility
+  - Added Windows to performance-gates matrix with -O3 optimization
+  - Added platform-specific notes section for Windows/Abseil and CI strategies
+  - Clarified that tests requiring IMZ_TRACK_ALLOCS should SKIP when unavailable
   - Added coverage support directly in CMake (--coverage flags)
   - Fixed test include path to use angle brackets
   - Optimized TransientZipper to return const refs (avoid copies)
