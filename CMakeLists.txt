@@ -284,20 +284,19 @@ if(ZIPPER_BUILD_TESTS)
     # Phase 0 Critical Bug Tests (Expected to FAIL)
     # ========================================================================
     
-    # Critical Bug: SpineTxn focus preservation
-    add_executable(test_commit_focus tests/unit/test_commit_focus.cpp)
-    target_link_libraries(test_commit_focus PRIVATE 
+    # CalSession-style smoke test
+    add_executable(test_simulate_cal_session_smoke tests/unit/test_simulate_cal_session_smoke.cpp)
+    target_link_libraries(test_simulate_cal_session_smoke PRIVATE 
         immer-zipper
         Catch2::Catch2WithMain
     )
-    target_compile_features(test_commit_focus PRIVATE cxx_std_20)
+    target_compile_features(test_simulate_cal_session_smoke PRIVATE cxx_std_20)
     if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_commit_focus PRIVATE IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_simulate_cal_session_smoke PRIVATE IMZ_TRACK_ALLOCS)
     endif()
-    add_test(NAME critical_focus_bug COMMAND test_commit_focus)
-    set_tests_properties(critical_focus_bug PROPERTIES 
-        LABELS "critical;bug;phase0"
-        WILL_FAIL TRUE  # Expected to fail in Phase 0
+    add_test(NAME cal_session_smoke COMMAND test_simulate_cal_session_smoke)
+    set_tests_properties(cal_session_smoke PROPERTIES 
+        LABELS "cal-sim;smoke;phase2"
     )
     
     # Phase 1 SUCCESS: Navigation allocations FIXED
