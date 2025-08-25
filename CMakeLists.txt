@@ -11,11 +11,13 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     option(ZIPPER_BUILD_EXAMPLES "Build examples" ON)
     option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
     option(ZIPPER_ENABLE_COVERAGE "Enable code coverage reporting" OFF)
+    option(IMZ_TRACK_ALLOCS "Enable allocation tracking for tests" OFF)
 else()
     option(ZIPPER_BUILD_TESTS "Build tests" OFF)
     option(ZIPPER_BUILD_EXAMPLES "Build examples" OFF)
     option(ZIPPER_BUILD_BENCHMARKS "Build benchmarks" OFF)
     option(ZIPPER_ENABLE_COVERAGE "Enable code coverage reporting" OFF)
+    option(IMZ_TRACK_ALLOCS "Enable allocation tracking for tests" OFF)
 endif()
 
 # NO MORE MODULE FLAGS! Everything is always included.
@@ -280,6 +282,71 @@ if(ZIPPER_BUILD_TESTS)
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(benchmark_smoke PROPERTIES LABELS "benchmark;smoke;catch2")
     endif()
+    
+    # ========================================================================
+    # Phase 0 Critical Bug Tests (Expected to FAIL)
+    # ========================================================================
+    
+    # Critical Bug: SpineTxn focus preservation
+    add_executable(test_commit_focus tests/unit/test_commit_focus.cpp)
+    target_link_libraries(test_commit_focus PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_commit_focus PRIVATE cxx_std_20)
+    if(IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_commit_focus PRIVATE IMZ_TRACK_ALLOCS)
+    endif()
+    add_test(NAME critical_focus_bug COMMAND test_commit_focus)
+    set_tests_properties(critical_focus_bug PROPERTIES 
+        LABELS "critical;bug;phase0"
+        WILL_FAIL TRUE  # Expected to fail in Phase 0
+    )
+    
+    # Critical Bug: Navigation allocations
+    add_executable(test_zero_alloc tests/performance/test_zero_alloc.cpp)
+    target_link_libraries(test_zero_alloc PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_zero_alloc PRIVATE cxx_std_20)
+    if(IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_zero_alloc PRIVATE IMZ_TRACK_ALLOCS)
+    endif()
+    add_test(NAME critical_alloc_bug COMMAND test_zero_alloc)
+    set_tests_properties(critical_alloc_bug PROPERTIES 
+        LABELS "critical;bug;phase0"
+        WILL_FAIL TRUE  # Expected to fail in Phase 0
+    )
+    
+    # Critical Bug: LeafPatch children() allocation
+    add_executable(test_children_contract tests/unit/test_children_contract.cpp)
+    target_link_libraries(test_children_contract PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_children_contract PRIVATE cxx_std_20)
+    if(IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_children_contract PRIVATE IMZ_TRACK_ALLOCS)
+    endif()
+    add_test(NAME critical_leafpatch_bug COMMAND test_children_contract)
+    set_tests_properties(critical_leafpatch_bug PROPERTIES 
+        LABELS "critical;bug;phase0"
+        WILL_FAIL TRUE  # Expected to fail in Phase 0
+    )
+    
+    # Performance baseline test
+    add_executable(test_baseline tests/performance/test_baseline.cpp)
+    target_link_libraries(test_baseline PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_baseline PRIVATE cxx_std_20)
+    if(IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_baseline PRIVATE IMZ_TRACK_ALLOCS)
+    endif()
+    add_test(NAME performance_baseline COMMAND test_baseline)
+    set_tests_properties(performance_baseline PROPERTIES LABELS "baseline;performance;phase0")
 endif()
 
 # ============================================================================
