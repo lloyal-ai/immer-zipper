@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
@@ -13,19 +14,21 @@
 namespace zipper {
 
 // ============================================================================
-// InlinedVector - Zero-allocation vector for small sizes
+// InlinedVector - Zero-allocation vector for small sizes with heap fallback
 // ============================================================================
 // Stores up to N elements inline without heap allocation.
 // Designed for the zipper's breadcrumb path which rarely exceeds depth 64.
 // 
 // Key properties:
 // - Zero heap allocations for size() <= N
+// - Automatic heap fallback for size() > N (maintains correctness)
 // - Move-only (no copy constructor/assignment)
 // - Strong exception safety
 // - Compatible with standard algorithms
 //
 // This replaces immer::vector<breadcrumb> to achieve zero-allocation navigation
-// required by Calibrate's L1/L2 validators.
+// required by Calibrate's L1/L2 validators while maintaining correctness for
+// arbitrarily deep trees.
 
 template<typename T, std::size_t N>
 class InlinedVector {
@@ -43,17 +46,73 @@ public:
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
 private:
-    // Use aligned storage for proper alignment of T
-    alignas(T) std::array<std::byte, sizeof(T) * N> storage_;
+    // Custom deleter for raw allocated memory
+    struct RawDeleter {
+        void operator()(T* ptr) const {
+            ::operator delete(ptr);
+        }
+    };
+    
+    // Inline storage for small sizes
+    alignas(T) std::array<std::byte, sizeof(T) * N> inline_storage_;
+    
+    // Heap storage for overflow (when size > N)
+    // Uses raw memory allocation to avoid default constructor requirement
+    std::unique_ptr<T, RawDeleter> heap_storage_;
+    size_type heap_capacity_ = 0;
+    
     size_type size_ = 0;
     
-    // Helper to get pointer to storage
+    // Check if using heap storage
+    bool is_inline() const noexcept {
+        return heap_storage_ == nullptr;
+    }
+    
+    // Get pointer to active storage
     T* data() noexcept {
-        return reinterpret_cast<T*>(storage_.data());
+        return is_inline() 
+            ? reinterpret_cast<T*>(inline_storage_.data())
+            : heap_storage_.get();
     }
     
     const T* data() const noexcept {
-        return reinterpret_cast<const T*>(storage_.data());
+        return is_inline()
+            ? reinterpret_cast<const T*>(inline_storage_.data())
+            : heap_storage_.get();
+    }
+    
+    // Ensure capacity for n elements (may allocate)
+    void ensure_capacity(size_type n) {
+        if (n <= N) {
+            // Fits inline, nothing to do
+            return;
+        }
+        
+        if (heap_storage_ && heap_capacity_ >= n) {
+            // Already have enough heap capacity
+            return;
+        }
+        
+        // Need to allocate or grow heap storage
+        size_type new_capacity = heap_capacity_ == 0 
+            ? n 
+            : std::max(n, heap_capacity_ * 2);
+            
+        // Allocate raw memory (doesn't require default constructor)
+        auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * new_capacity));
+        
+        // Move existing elements using placement new
+        for (size_type i = 0; i < size_; ++i) {
+            new (raw_storage + i) T(std::move(data()[i]));
+            data()[i].~T();
+        }
+        
+        // Delete old storage if present (elements already moved out)
+        heap_storage_.reset();  // Will call RawDeleter
+        
+        // Switch to new storage
+        heap_storage_.reset(raw_storage);
+        heap_capacity_ = new_capacity;
     }
 
 public:
@@ -64,9 +123,7 @@ public:
     InlinedVector() noexcept = default;
     
     explicit InlinedVector(size_type count, const T& value = T{}) {
-        if (count > N) {
-            throw std::length_error("InlinedVector size exceeds capacity");
-        }
+        ensure_capacity(count);
         for (size_type i = 0; i < count; ++i) {
             new (data() + i) T(value);
         }
@@ -76,9 +133,7 @@ public:
     template<typename InputIt>
     InlinedVector(InputIt first, InputIt last) {
         size_type count = std::distance(first, last);
-        if (count > N) {
-            throw std::length_error("InlinedVector size exceeds capacity");
-        }
+        ensure_capacity(count);
         size_type i = 0;
         for (auto it = first; it != last; ++it, ++i) {
             new (data() + i) T(*it);
@@ -93,11 +148,20 @@ public:
     InlinedVector(InlinedVector&& other) noexcept(
         std::is_nothrow_move_constructible_v<T>
     ) {
-        for (size_type i = 0; i < other.size_; ++i) {
-            new (data() + i) T(std::move(other[i]));
+        if (other.is_inline()) {
+            // Move from inline storage
+            for (size_type i = 0; i < other.size_; ++i) {
+                new (data() + i) T(std::move(other[i]));
+            }
+            size_ = other.size_;
+        } else {
+            // Steal heap storage
+            heap_storage_ = std::move(other.heap_storage_);
+            heap_capacity_ = other.heap_capacity_;
+            size_ = other.size_;
+            other.heap_capacity_ = 0;
         }
-        size_ = other.size_;
-        other.clear();
+        other.size_ = 0;
     }
     
     // Delete copy operations (move-only)
@@ -111,11 +175,22 @@ public:
     ) {
         if (this != &other) {
             clear();
-            for (size_type i = 0; i < other.size_; ++i) {
-                new (data() + i) T(std::move(other[i]));
+            
+            if (other.is_inline()) {
+                // Move from inline storage
+                for (size_type i = 0; i < other.size_; ++i) {
+                    new (data() + i) T(std::move(other[i]));
+                }
+                size_ = other.size_;
+                other.clear();
+            } else {
+                // Steal heap storage
+                heap_storage_ = std::move(other.heap_storage_);
+                heap_capacity_ = other.heap_capacity_;
+                size_ = other.size_;
+                other.heap_capacity_ = 0;
+                other.size_ = 0;
             }
-            size_ = other.size_;
-            other.clear();
         }
         return *this;
     }
@@ -200,14 +275,16 @@ public:
     
     [[nodiscard]] size_type size() const noexcept { return size_; }
     
-    [[nodiscard]] size_type max_size() const noexcept { return N; }
+    [[nodiscard]] size_type max_size() const noexcept { 
+        return std::numeric_limits<size_type>::max() / sizeof(T); 
+    }
     
-    [[nodiscard]] size_type capacity() const noexcept { return N; }
+    [[nodiscard]] size_type capacity() const noexcept { 
+        return is_inline() ? N : heap_capacity_; 
+    }
     
     void reserve(size_type new_cap) {
-        if (new_cap > N) {
-            throw std::length_error("InlinedVector reserve exceeds capacity");
-        }
+        ensure_capacity(new_cap);
     }
     
     void shrink_to_fit() noexcept {
@@ -226,26 +303,20 @@ public:
     }
     
     void push_back(const T& value) {
-        if (size_ >= N) {
-            throw std::length_error("InlinedVector push_back exceeds capacity");
-        }
+        ensure_capacity(size_ + 1);
         new (data() + size_) T(value);
         ++size_;
     }
     
     void push_back(T&& value) {
-        if (size_ >= N) {
-            throw std::length_error("InlinedVector push_back exceeds capacity");
-        }
+        ensure_capacity(size_ + 1);
         new (data() + size_) T(std::move(value));
         ++size_;
     }
     
     template<typename... Args>
     reference emplace_back(Args&&... args) {
-        if (size_ >= N) {
-            throw std::length_error("InlinedVector emplace_back exceeds capacity");
-        }
+        ensure_capacity(size_ + 1);
         T* ptr = new (data() + size_) T(std::forward<Args>(args)...);
         ++size_;
         return *ptr;
@@ -262,16 +333,14 @@ public:
     }
     
     void resize(size_type count, const value_type& value) {
-        if (count > N) {
-            throw std::length_error("InlinedVector resize exceeds capacity");
-        }
-        
         if (count < size_) {
             // Destroy excess elements
             for (size_type i = count; i < size_; ++i) {
                 data()[i].~T();
             }
         } else if (count > size_) {
+            // Need more elements
+            ensure_capacity(count);
             // Construct new elements
             for (size_type i = size_; i < count; ++i) {
                 new (data() + i) T(value);
@@ -303,9 +372,7 @@ public:
     
     iterator insert(const_iterator pos, const T& value) {
         assert(pos >= begin() && pos <= end());
-        if (size_ >= N) {
-            throw std::length_error("InlinedVector insert exceeds capacity");
-        }
+        ensure_capacity(size_ + 1);
         
         auto it = const_cast<iterator>(pos);
         if (it != end()) {
@@ -322,9 +389,7 @@ public:
     
     iterator insert(const_iterator pos, T&& value) {
         assert(pos >= begin() && pos <= end());
-        if (size_ >= N) {
-            throw std::length_error("InlinedVector insert exceeds capacity");
-        }
+        ensure_capacity(size_ + 1);
         
         auto it = const_cast<iterator>(pos);
         if (it != end()) {

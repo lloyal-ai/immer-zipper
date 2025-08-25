@@ -344,6 +344,19 @@ if(ZIPPER_BUILD_TESTS)
     endif()
     add_test(NAME performance_baseline COMMAND test_baseline)
     set_tests_properties(performance_baseline PROPERTIES LABELS "baseline;performance;phase0")
+    
+    # Phase 1 Test: Deep navigation (beyond inline capacity)
+    add_executable(test_deep_navigation tests/performance/test_deep_navigation.cpp)
+    target_link_libraries(test_deep_navigation PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain
+    )
+    target_compile_features(test_deep_navigation PRIVATE cxx_std_20)
+    if(IMZ_TRACK_ALLOCS)
+        target_compile_definitions(test_deep_navigation PRIVATE IMZ_TRACK_ALLOCS)
+    endif()
+    add_test(NAME deep_navigation COMMAND test_deep_navigation)
+    set_tests_properties(deep_navigation PROPERTIES LABELS "phase1;overflow;stress")
 endif()
 
 # ============================================================================
