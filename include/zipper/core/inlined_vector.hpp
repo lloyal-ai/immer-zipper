@@ -164,9 +164,52 @@ public:
         other.size_ = 0;
     }
     
-    // Delete copy operations (move-only)
-    InlinedVector(const InlinedVector&) = delete;
-    InlinedVector& operator=(const InlinedVector&) = delete;
+    // Copy constructor - needed for TransientZipper
+    InlinedVector(const InlinedVector& other) 
+        : size_(other.size_), heap_capacity_(other.heap_capacity_) {
+        if (other.heap_storage_) {
+            // Deep copy heap storage
+            auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * heap_capacity_));
+            for (size_type i = 0; i < size_; ++i) {
+                new (raw_storage + i) T(other.heap_storage_.get()[i]);
+            }
+            heap_storage_ = std::unique_ptr<T, RawDeleter>(raw_storage, RawDeleter{});
+        } else {
+            // Copy inline storage
+            T* storage = reinterpret_cast<T*>(inline_storage_.data());
+            const T* other_storage = reinterpret_cast<const T*>(other.inline_storage_.data());
+            for (size_type i = 0; i < size_; ++i) {
+                new (storage + i) T(other_storage[i]);
+            }
+        }
+    }
+    
+    // Copy assignment
+    InlinedVector& operator=(const InlinedVector& other) {
+        if (this != &other) {
+            clear();
+            
+            size_ = other.size_;
+            heap_capacity_ = other.heap_capacity_;
+            
+            if (other.heap_storage_) {
+                // Deep copy heap storage
+                auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * heap_capacity_));
+                for (size_type i = 0; i < size_; ++i) {
+                    new (raw_storage + i) T(other.heap_storage_.get()[i]);
+                }
+                heap_storage_ = std::unique_ptr<T, RawDeleter>(raw_storage, RawDeleter{});
+            } else {
+                // Copy inline storage
+                T* storage = reinterpret_cast<T*>(inline_storage_.data());
+                const T* other_storage = reinterpret_cast<const T*>(other.inline_storage_.data());
+                for (size_type i = 0; i < size_; ++i) {
+                    new (storage + i) T(other_storage[i]);
+                }
+            }
+        }
+        return *this;
+    }
     
     // Move assignment
     InlinedVector& operator=(InlinedVector&& other) noexcept(

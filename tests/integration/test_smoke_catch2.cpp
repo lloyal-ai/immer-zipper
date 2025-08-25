@@ -57,7 +57,7 @@ TEST_CASE("Integration Smoke Test", "[integration][smoke]") {
         auto up = right.up();
         REQUIRE(up.focus().value == 3);
         
-        auto to_root = up.to_root();
+        auto to_root = std::move(up).to_root();
         REQUIRE(to_root.focus().value == 4);
     }
     

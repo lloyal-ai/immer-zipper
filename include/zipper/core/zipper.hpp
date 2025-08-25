@@ -338,19 +338,23 @@ public:
     }
     
     // Access breadcrumbs for advanced use
-    const immer::vector<breadcrumb>& breadcrumbs() const noexcept { 
-        return crumbs_; 
+    // Returns a copy as immer::vector for compatibility
+    immer::vector<breadcrumb> breadcrumbs() const { 
+        immer::vector<breadcrumb> result;
+        for (const auto& crumb : crumbs_) {
+            result = result.push_back(crumb);
+        }
+        return result;
     }
     
     // --------- Convenience Methods (from facades) ---------
     
     // Navigate to root - O(depth)
-    Zipper to_root() const {
-        auto z = *this;
-        while (z.depth() > 0) {
-            z = z.up();
+    Zipper to_root() && {
+        while (depth() > 0) {
+            *this = up();
         }
-        return z;
+        return std::move(*this);
     }
     
     // Append child at end - O(n)

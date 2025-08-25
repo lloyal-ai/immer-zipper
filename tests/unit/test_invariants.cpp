@@ -255,12 +255,15 @@ TEST_CASE("Navigation round-trips work correctly", "[invariants][navigation]") {
     auto zipper = make_test_tree();
     
     SECTION("up(down(x)) == x when valid") {
-        auto start = zipper;
+        auto start = make_test_tree();  // Create new instead of copy
+        auto start_id = start.focus().id;
+        auto start_depth = start.depth();
+        
         auto down = start.down(0);
         auto back = down.up();
         
-        REQUIRE(start.focus().id == back.focus().id);
-        REQUIRE(start.depth() == back.depth());
+        REQUIRE(start_id == back.focus().id);
+        REQUIRE(start_depth == back.depth());
     }
     
     SECTION("left(right(x)) == x when valid") {
@@ -273,14 +276,15 @@ TEST_CASE("Navigation round-trips work correctly", "[invariants][navigation]") {
     }
     
     SECTION("Out-of-bounds navigation is no-op") {
-        auto start = zipper;
+        auto start = make_test_tree();  // Create new instead of copy
+        auto start_id = start.focus().id;
         
         // These should all be no-ops
         auto still_here = start.up();  // Already at root
-        REQUIRE(still_here.focus().id == start.focus().id);
+        REQUIRE(still_here.focus().id == start_id);
         
-        still_here = start.left();  // No siblings
-        REQUIRE(still_here.focus().id == start.focus().id);
+        still_here = std::move(start).left();  // No siblings
+        REQUIRE(still_here.focus().id == start_id);
         
         still_here = start.down(999);  // Out of bounds
         REQUIRE(still_here.focus().id == start.focus().id);
@@ -446,7 +450,7 @@ TEST_CASE("Performance characteristics", "[performance]") {
     }
     
     SECTION("Depth tracking is accurate") {
-        auto z = zipper;
+        auto z = make_test_tree();  // Create new instead of copy
         REQUIRE(z.depth() == 0);
         
         z = z.down(0);

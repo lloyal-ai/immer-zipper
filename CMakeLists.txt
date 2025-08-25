@@ -454,3 +454,15 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/immer-zipper-config-version.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/immer-zipper
 )
+
+# Phase 2 tests  
+if(BUILD_TESTING)
+    add_executable(test_focus_preservation tests/unit/test_focus_preservation.cpp)
+    target_link_libraries(test_focus_preservation PRIVATE 
+        immer-zipper
+        Catch2::Catch2WithMain)
+    target_compile_features(test_focus_preservation PRIVATE cxx_std_20)
+    add_test(NAME focus_preservation COMMAND test_focus_preservation)
+    set_tests_properties(focus_preservation PROPERTIES 
+        LABELS "phase2;focus;anchor")
+endif()
