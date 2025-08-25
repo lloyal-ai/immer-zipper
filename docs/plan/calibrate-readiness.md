@@ -1,6 +1,3 @@
-Below is a **build-ready release blueprint** you can follow to publish the library (I’ll call it `immer-zipper`, but if you really meant `immer-zimmer`, just swap the name—everything else stands).
-
----
 
 # 1) What “Calibrate-ready” means (goal line)
 

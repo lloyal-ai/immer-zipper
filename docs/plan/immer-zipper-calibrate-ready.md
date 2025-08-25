@@ -389,6 +389,11 @@ template<typename T>
 class tracking_allocator {
 public:
     using value_type = T;
+    // Abseil-friendly traits to prevent edge cases on MSVC/AppleClang
+    using is_always_equal = std::true_type;
+    using propagate_on_container_move_assignment = std::true_type;
+    using propagate_on_container_copy_assignment = std::true_type;
+    using propagate_on_container_swap = std::true_type;
     
     tracking_allocator() = default;
     template<typename U>
@@ -975,9 +980,9 @@ public:
     }
     
     const children_type& children() const {
-        // NOTE: Returns base view, doesn't include appended_children
-        // LeafPatch is write-only until commit/promotion
-        // This is intentional to avoid allocation for virtual view
+        // INTENTIONAL: Returns base view without appended_children
+        // This is a write-only overlay until commit/promotion
+        // Avoids allocation during speculation (critical for μs budgets)
         return base_.children();
     }
     
@@ -1326,7 +1331,30 @@ public:
 } // namespace zipper::detail
 ```
 
-### 2.11 Persistence Utilities (include/zipper/utilities/persistence.hpp)
+### 2.11 Main Include File (include/zipper/zipper.hpp)
+
+```cpp
+#pragma once
+// Umbrella include - re-exports all core headers for convenience
+// Tests and examples rely on this single include
+
+#include "zipper/core/concepts.hpp"
+#include "zipper/core/traits.hpp"
+#include "zipper/core/zipper_config.hpp"
+#include "zipper/core/breadcrumb.hpp"
+#include "zipper/core/factory.hpp"
+#include "zipper/core/inlined_vector.hpp"
+#include "zipper/core/zipper.hpp"
+
+// Optional modules - include as needed
+// #include "zipper/modules/transients.hpp"
+// #include "zipper/modules/history.hpp"
+// #include "zipper/modules/persistence.hpp"
+// #include "zipper/modules/snapshots.hpp"
+// #include "zipper/modules/branching.hpp"
+```
+
+### 2.12 Persistence Utilities (include/zipper/utilities/persistence.hpp)
 
 ```cpp
 #pragma once
@@ -1475,6 +1503,7 @@ if(WIN32)
     )
     if(MSVC)
         target_compile_options(immer-zipper INTERFACE
+            /O2           # Use MSVC default optimization (not /O3)
             /permissive-  # Strict C++ conformance
             /W4           # High warning level
             /utf-8        # UTF-8 source and execution charset
@@ -1600,7 +1629,28 @@ endif()
 
 ## 4. Test Support Modules
 
-### 4.1 TestNode Implementation (tests/support/test_node.hpp)
+### 4.1 Size Assertions (tests/unit/test_sizes.cpp)
+
+```cpp
+// Size assertions belong in tests, not headers
+// This guards against IMZ_INLINE_PATH_CAP bumps causing stack issues
+#include <zipper/zipper.hpp>
+#include "support/test_node.hpp"
+
+TEST_CASE("Zipper size constraints", "[sizes]") {
+    using Z = zipper::Zipper<test_support::TestNode>;
+    
+    // Ensure Zipper stays within reasonable stack size
+    static_assert(sizeof(Z) <= 8192, "Zipper exceeds 8KB - check IMZ_INLINE_PATH_CAP");
+    
+    // With default cap=64, expect ~2KB
+    #if IMZ_INLINE_PATH_CAP == 64
+    REQUIRE(sizeof(Z) < 3000);  // Some slack for padding/alignment
+    #endif
+}
+```
+
+### 4.2 TestNode Implementation (tests/support/test_node.hpp)
 
 ```cpp
 #pragma once
@@ -1888,10 +1938,10 @@ TEST_CASE("Commit performance at various depths", "[performance][ci-gate][hard_g
         
         // Actual measurements
         for (size_t i = 0; i < runs; ++i) {
-            auto start = high_resolution_clock::now();
+            auto start = std::chrono::steady_clock::now();
             fn();
-            auto end = high_resolution_clock::now();
-            measurements.push_back(duration_cast<microseconds>(end - start));
+            auto end = std::chrono::steady_clock::now();
+            measurements.push_back(std::chrono::duration_cast<std::chrono::microseconds>(end - start));
         }
         
         std::sort(measurements.begin(), measurements.end());
