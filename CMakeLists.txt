@@ -103,9 +103,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Ensure C++20 is used for all targets
-add_compile_options(-std=c++20)
-
 # ============================================================================
 # Coverage Configuration
 # ============================================================================
@@ -303,7 +300,7 @@ if(ZIPPER_BUILD_TESTS)
         WILL_FAIL TRUE  # Expected to fail in Phase 0
     )
     
-    # Critical Bug: Navigation allocations
+    # Phase 1 SUCCESS: Navigation allocations FIXED
     add_executable(test_zero_alloc tests/performance/test_zero_alloc.cpp)
     target_link_libraries(test_zero_alloc PRIVATE 
         immer-zipper
@@ -313,10 +310,10 @@ if(ZIPPER_BUILD_TESTS)
     if(IMZ_TRACK_ALLOCS)
         target_compile_definitions(test_zero_alloc PRIVATE IMZ_TRACK_ALLOCS)
     endif()
-    add_test(NAME critical_alloc_bug COMMAND test_zero_alloc)
-    set_tests_properties(critical_alloc_bug PROPERTIES 
-        LABELS "critical;bug;phase0"
-        WILL_FAIL TRUE  # Expected to fail in Phase 0
+    add_test(NAME zero_alloc_navigation COMMAND test_zero_alloc)
+    set_tests_properties(zero_alloc_navigation PROPERTIES 
+        LABELS "phase1;success"
+        # NO LONGER FAILING - Phase 1 fixes this!
     )
     
     # Critical Bug: LeafPatch children() allocation

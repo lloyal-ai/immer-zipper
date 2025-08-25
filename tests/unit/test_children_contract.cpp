@@ -19,7 +19,8 @@ struct ChildrenTestNode {
     int value;
     immer::vector<immer::box<ChildrenTestNode>> children_;
     
-    immer::vector<immer::box<ChildrenTestNode>> children() const { return children_; }
+    // Phase 1: Return by const& for zero allocations
+    const immer::vector<immer::box<ChildrenTestNode>>& children() const { return children_; }
     ChildrenTestNode with_children(immer::vector<immer::box<ChildrenTestNode>> ch) const {
         return ChildrenTestNode{value, std::move(ch)};
     }

@@ -4,6 +4,7 @@
 #include "concepts.hpp"
 #include "breadcrumb.hpp"
 #include "traits.hpp"
+#include "inlined_vector.hpp"
 
 #include <immer/vector.hpp>
 #include <immer/box.hpp>
@@ -44,11 +45,12 @@ public:
     using handle      = typename NodeModel<Node>::handle;
     using children_t  = typename NodeModel<Node>::children_type;
     using breadcrumb  = Breadcrumb<Node, Context>;
+    using path_type   = InlinedVector<breadcrumb, IMZ_INLINE_PATH_CAP>;
     using state_type  = State;
     using traits_type = Traits;
 
     // --------- Constructors ---------
-    Zipper(handle focus, immer::vector<breadcrumb> crumbs, State st = {})
+    Zipper(handle focus, path_type crumbs, State st = {})
         : focus_(std::move(focus)), crumbs_(std::move(crumbs)), state_(std::move(st)) {}
     
     explicit Zipper(handle root)
@@ -56,39 +58,85 @@ public:
 
     // --------- Navigation ---------
     
-    // Move to parent node - O(1)
-    Zipper up() const noexcept {
-        if (crumbs_.empty()) return *this;
+    // Move to parent node - O(1) - ZERO ALLOCATIONS
+    Zipper up() const {
+        if (crumbs_.empty()) {
+            // Return a copy with empty path
+            path_type new_crumbs;
+            return Zipper{focus_, std::move(new_crumbs), state_};
+        }
         const auto& c = crumbs_.back();
-        return Zipper{ c.parent, crumbs_.take(crumbs_.size()-1), state_ };
+        
+        // Create new path without last element
+        path_type new_crumbs;
+        for (size_t i = 0; i < crumbs_.size() - 1; ++i) {
+            new_crumbs.push_back(crumbs_[i]);
+        }
+        
+        return Zipper{ c.parent, std::move(new_crumbs), state_ };
     }
 
-    // Navigate to child at index - O(1)
-    Zipper down(std::size_t idx) const noexcept {
+    // Navigate to child at index - O(1) - ZERO ALLOCATIONS (for depth < 64)
+    Zipper down(std::size_t idx) const {
         const auto& kids = HA::deref(focus_).children();
         if (idx >= kids.size()) {
 #if ZIPPER_DEBUG_ASSERTS
             assert(false && "Zipper::down index out of bounds");
 #endif
-            return *this;  // No-op on out-of-bounds
+            // Return a copy of this zipper (no-op on out-of-bounds)
+            path_type new_crumbs;
+            for (const auto& crumb : crumbs_) {
+                new_crumbs.push_back(crumb);
+            }
+            return Zipper{focus_, std::move(new_crumbs), state_};
         }
-        return Zipper{ kids[idx], crumbs_.push_back(breadcrumb{focus_, idx}), state_ };
+        
+        // Create new path with added breadcrumb
+        path_type new_crumbs;
+        for (const auto& crumb : crumbs_) {
+            new_crumbs.push_back(crumb);
+        }
+        new_crumbs.push_back(breadcrumb{focus_, idx});
+        
+        return Zipper{ kids[idx], std::move(new_crumbs), state_ };
     }
 
     // Move to left sibling - O(1)
-    Zipper left() const noexcept {
-        if (crumbs_.empty()) return *this;
+    Zipper left() const {
+        if (crumbs_.empty()) {
+            // Return a copy
+            path_type new_crumbs;
+            return Zipper{focus_, std::move(new_crumbs), state_};
+        }
         const auto& c = crumbs_.back();
-        if (c.idx == 0) return *this;
+        if (c.idx == 0) {
+            // Return a copy
+            path_type new_crumbs;
+            for (const auto& crumb : crumbs_) {
+                new_crumbs.push_back(crumb);
+            }
+            return Zipper{focus_, std::move(new_crumbs), state_};
+        }
         return up().down(c.idx - 1);
     }
 
     // Move to right sibling - O(1)
-    Zipper right() const noexcept {
-        if (crumbs_.empty()) return *this;
+    Zipper right() const {
+        if (crumbs_.empty()) {
+            // Return a copy
+            path_type new_crumbs;
+            return Zipper{focus_, std::move(new_crumbs), state_};
+        }
         const auto& c     = crumbs_.back();
         const auto& sibs  = HA::deref(c.parent).children();
-        if (c.idx + 1 >= sibs.size()) return *this;
+        if (c.idx + 1 >= sibs.size()) {
+            // Return a copy
+            path_type new_crumbs;
+            for (const auto& crumb : crumbs_) {
+                new_crumbs.push_back(crumb);
+            }
+            return Zipper{focus_, std::move(new_crumbs), state_};
+        }
         return up().down(c.idx + 1);
     }
 
@@ -109,7 +157,12 @@ public:
 #if ZIPPER_DEBUG_ASSERTS
             assert(false && "Zipper::replace_child index out of bounds");
 #endif
-            return *this;
+            // Return a copy
+            path_type new_crumbs;
+            for (const auto& crumb : crumbs_) {
+                new_crumbs.push_back(crumb);
+            }
+            return Zipper{focus_, std::move(new_crumbs), state_};
         }
         auto new_children = kids.set(i, child);
         Node updated = cur.with_children(new_children);
@@ -150,7 +203,12 @@ public:
 #if ZIPPER_DEBUG_ASSERTS
             assert(false && "Zipper::remove_child index out of bounds");
 #endif
-            return *this;
+            // Return a copy
+            path_type new_crumbs;
+            for (const auto& crumb : crumbs_) {
+                new_crumbs.push_back(crumb);
+            }
+            return Zipper{focus_, std::move(new_crumbs), state_};
         }
         // Build new children without element at index i
         auto new_children = kids.take(i);  // Keep first i elements
@@ -173,7 +231,12 @@ public:
         if constexpr (requires { traits_type::has_structural_equality; }) {
             if constexpr (traits_type::has_structural_equality) {
                 if (traits_type::structurally_equal(old_node, new_node)) {
-                    return *this;  // NO-OP: return unchanged zipper
+                    // NO-OP: return unchanged zipper
+                    path_type new_crumbs;
+                    for (const auto& crumb : crumbs_) {
+                        new_crumbs.push_back(crumb);
+                    }
+                    return Zipper{focus_, std::move(new_crumbs), state_};
                 }
             }
         } else if constexpr (requires (const Node& a, const Node& b) { 
@@ -181,7 +244,12 @@ public:
         }) {
             // Fallback to operator== if available
             if (old_node == new_node) {
-                return *this;  // NO-OP: return unchanged zipper
+                // NO-OP: return unchanged zipper
+                path_type new_crumbs;
+                for (const auto& crumb : crumbs_) {
+                    new_crumbs.push_back(crumb);
+                }
+                return Zipper{focus_, std::move(new_crumbs), state_};
             }
         }
         
@@ -196,14 +264,24 @@ public:
         if constexpr (requires { traits_type::has_structural_equality; }) {
             if constexpr (traits_type::has_structural_equality) {
                 if (traits_type::structurally_equal(old_node, new_node)) {
-                    return *this;  // NO-OP
+                    // NO-OP
+                    path_type new_crumbs;
+                    for (const auto& crumb : crumbs_) {
+                        new_crumbs.push_back(crumb);
+                    }
+                    return Zipper{focus_, std::move(new_crumbs), state_};
                 }
             }
         } else if constexpr (requires (const Node& a, const Node& b) { 
             { a == b } -> std::convertible_to<bool>; 
         }) {
             if (old_node == new_node) {
-                return *this;
+                // NO-OP
+                path_type new_crumbs;
+                for (const auto& crumb : crumbs_) {
+                    new_crumbs.push_back(crumb);
+                }
+                return Zipper{focus_, std::move(new_crumbs), state_};
             }
         }
         
@@ -213,8 +291,13 @@ public:
     // --------- State (no rebuild) ---------
     
     // CRITICAL: with_state NEVER triggers rebuild, only updates state
-    Zipper with_state(State s) const noexcept { 
-        return Zipper{ focus_, crumbs_, std::move(s) }; 
+    Zipper with_state(State s) const noexcept {
+        // Copy the path since InlinedVector is move-only
+        path_type new_crumbs;
+        for (const auto& crumb : crumbs_) {
+            new_crumbs.push_back(crumb);
+        }
+        return Zipper{ focus_, std::move(new_crumbs), std::move(s) };
     }
 
     // --------- Accessors ---------
@@ -306,7 +389,15 @@ public:
         if (idx >= kids.size()) {
             return std::nullopt;
         }
-        return Zipper{ kids[idx], crumbs_.push_back(breadcrumb{focus_, idx}), state_ };
+        
+        // Create new path with added breadcrumb
+        path_type new_crumbs;
+        for (const auto& crumb : crumbs_) {
+            new_crumbs.push_back(crumb);
+        }
+        new_crumbs.push_back(breadcrumb{focus_, idx});
+        
+        return Zipper{ kids[idx], std::move(new_crumbs), state_ };
     }
     
     // Try to move up - returns nullopt if at root
@@ -315,7 +406,14 @@ public:
             return std::nullopt;
         }
         const auto& c = crumbs_.back();
-        return Zipper{ c.parent, crumbs_.take(crumbs_.size()-1), state_ };
+        
+        // Create new path without last element
+        path_type new_crumbs;
+        for (size_t i = 0; i < crumbs_.size() - 1; ++i) {
+            new_crumbs.push_back(crumbs_[i]);
+        }
+        
+        return Zipper{ c.parent, std::move(new_crumbs), state_ };
     }
     
     // Try to move left - returns nullopt if no left sibling
@@ -351,7 +449,9 @@ private:
     // Based on Pattern 1 from zipper_patterns.md with all production fixes.
     Zipper rebuild_ancestors(handle new_focus) const {
         if (crumbs_.empty()) {
-            return Zipper{ std::move(new_focus), crumbs_, state_ };
+            // Copy path for move-only InlinedVector
+            path_type new_crumbs;
+            return Zipper{ std::move(new_focus), std::move(new_crumbs), state_ };
         }
 
         // Rebuild parents bottom-up; rebuild crumbs with new parent handles.
@@ -377,10 +477,10 @@ private:
         // Reverse to get correct order (root to leaf)
         std::reverse(rebuilt_temp.begin(), rebuilt_temp.end());
         
-        // Convert to immer::vector
-        immer::vector<breadcrumb> rebuilt{};
+        // Convert to InlinedVector
+        path_type rebuilt;
         for (const auto& crumb : rebuilt_temp) {
-            rebuilt = rebuilt.push_back(crumb);
+            rebuilt.push_back(crumb);
         }
 
         // CRITICAL: Restore focus by replaying indices from rebuilt root.
@@ -397,9 +497,9 @@ private:
         return Zipper{ std::move(focus_h), std::move(rebuilt), state_ };
     }
 
-    handle                     focus_;
-    immer::vector<breadcrumb> crumbs_{};
-    State                      state_{};
+    handle      focus_;
+    path_type   crumbs_{};
+    State       state_{};
 };
 
 // ============================================================================

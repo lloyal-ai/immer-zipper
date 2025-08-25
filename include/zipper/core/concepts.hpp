@@ -68,9 +68,11 @@ struct HandleAccess {
 // ============================================================================
 
 // ZipperNode concept: the node must expose children() and with_children(...)
+// Phase 1 update: Allow const& return for zero-allocation navigation
 template<class Node>
-concept ZipperNode = requires(Node n, typename NodeModel<Node>::children_type ch) {
-    { n.children() } -> std::same_as<typename NodeModel<Node>::children_type>;
+concept ZipperNode = requires(const Node& n, typename NodeModel<Node>::children_type ch) {
+    // Allow both by-value and by-const-ref return (Phase 1 requirement)
+    { n.children() } -> std::convertible_to<const typename NodeModel<Node>::children_type&>;
     { n.with_children(ch) } -> std::same_as<Node>;
 };
 

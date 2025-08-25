@@ -17,7 +17,8 @@ struct FocusTestNode {
     int id;
     immer::vector<immer::box<FocusTestNode>> children_;
     
-    immer::vector<immer::box<FocusTestNode>> children() const { return children_; }
+    // Phase 1: Return by const& for zero allocations
+    const immer::vector<immer::box<FocusTestNode>>& children() const { return children_; }
     FocusTestNode with_children(immer::vector<immer::box<FocusTestNode>> ch) const {
         return FocusTestNode{id, std::move(ch)};
     }
