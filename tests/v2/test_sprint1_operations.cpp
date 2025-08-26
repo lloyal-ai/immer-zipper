@@ -20,6 +20,8 @@
 #include <set>
 #include <functional>
 #include <cassert>
+#include <atomic>
+#include <new>
 
 // Test node for all Sprint 1 tests (matches v2-sprint1.md)
 struct TestNode {
@@ -37,6 +39,62 @@ struct TestNode {
 
 using TestZipper = imz::Zipper<TestNode>;
 using TestHandle = immer::box<TestNode, imz::HotPathMP>;
+
+// ============================================================================
+// Allocation Tracking
+// ============================================================================
+
+static std::atomic<size_t> g_allocation_count{0};
+static std::atomic<bool> g_track_allocations{false};
+
+void* operator new(std::size_t size) {
+    if (g_track_allocations.load()) {
+        g_allocation_count.fetch_add(1);
+    }
+    return std::malloc(size);
+}
+
+void* operator new[](std::size_t size) {
+    if (g_track_allocations.load()) {
+        g_allocation_count.fetch_add(1);
+    }
+    return std::malloc(size);
+}
+
+void operator delete(void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete(void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
+
+struct AllocationGuard {
+    AllocationGuard() {
+        g_allocation_count.store(0);
+        g_track_allocations.store(true);
+    }
+    
+    ~AllocationGuard() {
+        g_track_allocations.store(false);
+    }
+    
+    size_t count() const {
+        return g_allocation_count.load();
+    }
+    
+    void reset() {
+        g_allocation_count.store(0);
+    }
+};
 
 // Helper to create a tree of given depth
 // For deep trees (>20), creates a linear chain to avoid exponential explosion
@@ -129,12 +187,35 @@ static void BM_NavigationRight(benchmark::State& state) {
 }
 BENCHMARK(BM_NavigationRight);
 
-// Test zero allocations for depth < 64
+// Test zero allocations for depth <= 64
 static void BM_NavigationZeroAlloc(benchmark::State& state) {
     auto depth = state.range(0);
     auto root = create_tree_depth(100);
     TestZipper z(root);
     
+    // Verify allocation behavior
+    size_t allocations = 0;
+    {
+        AllocationGuard guard;
+        TestZipper z2 = z;
+        for (int i = 0; i < depth; ++i) {
+            z2 = z2.down(0);
+        }
+        allocations = guard.count();
+    }
+    
+    // Assert zero allocations for depth <= 64
+    if (depth <= 64 && allocations > 0) {
+        state.SkipWithError("Expected zero allocations for depth <= 64");
+        return;
+    }
+    // For depth > 64, we expect allocations
+    if (depth > 64 && allocations == 0) {
+        state.SkipWithError("Expected allocations for depth > 64");
+        return;
+    }
+    
+    // Now run the actual benchmark
     for (auto _ : state) {
         TestZipper z2 = z;
         for (int i = 0; i < depth; ++i) {
@@ -143,8 +224,8 @@ static void BM_NavigationZeroAlloc(benchmark::State& state) {
         benchmark::DoNotOptimize(z2);
     }
     
-    // Track allocations (platform-specific - simplified here)
     state.counters["depth"] = depth;
+    state.counters["allocations"] = allocations;
 }
 BENCHMARK(BM_NavigationZeroAlloc)->Arg(10)->Arg(32)->Arg(63)->Arg(64)->Arg(65);
 
@@ -226,6 +307,78 @@ static void BM_EditChaining(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_EditChaining);
+
+// ============================================================================
+// True Complexity Benchmarks (with Commit)
+// ============================================================================
+
+static void BM_InsertChildWithCommit(benchmark::State& state) {
+    auto n = state.range(0);
+    auto root = create_tree_with_n_children(n);
+    TestZipper z(root);
+    auto new_child = TestHandle{TestNode{999, {}}};
+    
+    for (auto _ : state) {
+        TestZipper z2 = z;
+        z2.begin_overlay().insert_child(n/2, new_child).commit();  // Include commit
+        benchmark::DoNotOptimize(z2);
+    }
+    
+    state.counters["n"] = n;
+}
+BENCHMARK(BM_InsertChildWithCommit)->Arg(10)->Arg(100)->Arg(1000)->Complexity(benchmark::oLogN);
+
+static void BM_RemoveChildWithCommit(benchmark::State& state) {
+    auto n = state.range(0);
+    auto root = create_tree_with_n_children(n);
+    TestZipper z(root);
+    
+    for (auto _ : state) {
+        TestZipper z2 = z;
+        z2.begin_overlay().remove_child(n/2).commit();  // Include commit
+        benchmark::DoNotOptimize(z2);
+    }
+    
+    state.counters["n"] = n;
+}
+BENCHMARK(BM_RemoveChildWithCommit)->Arg(10)->Arg(100)->Arg(1000)->Complexity(benchmark::oLogN);
+
+// Direct flex_vector operation benchmarks
+static void BM_FlexVectorInsert(benchmark::State& state) {
+    auto n = state.range(0);
+    using VectorType = immer::flex_vector<int, imz::HotPathMP>;
+    
+    VectorType vec;
+    for (int i = 0; i < n; ++i) {
+        vec = vec.push_back(i);
+    }
+    
+    for (auto _ : state) {
+        auto vec2 = vec.insert(n/2, 999);  // Middle insert
+        benchmark::DoNotOptimize(vec2);
+    }
+    
+    state.counters["n"] = n;
+}
+BENCHMARK(BM_FlexVectorInsert)->RangeMultiplier(10)->Range(10, 10000)->Complexity(benchmark::oLogN);
+
+static void BM_FlexVectorErase(benchmark::State& state) {
+    auto n = state.range(0);
+    using VectorType = immer::flex_vector<int, imz::HotPathMP>;
+    
+    VectorType vec;
+    for (int i = 0; i < n; ++i) {
+        vec = vec.push_back(i);
+    }
+    
+    for (auto _ : state) {
+        auto vec2 = vec.erase(n/2);  // Middle erase
+        benchmark::DoNotOptimize(vec2);
+    }
+    
+    state.counters["n"] = n;
+}
+BENCHMARK(BM_FlexVectorErase)->RangeMultiplier(10)->Range(10, 10000)->Complexity(benchmark::oLogN);
 
 // ============================================================================
 // Commit Benchmarks (Critical Path)
@@ -436,6 +589,111 @@ void test_structural_sharing() {
     }
 }
 
+// Test deep structural sharing and correctness
+void test_deep_structural_sharing() {
+    // Create a deep tree
+    auto root = create_tree_depth(10, 3);  // Depth 10, branching 3
+    TestZipper z1(root);
+    
+    // Navigate to depth 5
+    TestZipper z_at_depth = z1;
+    for (int i = 0; i < 5; ++i) {
+        z_at_depth = z_at_depth.down(1);  // Go down middle child
+    }
+    
+    // Modify at depth 5
+    auto new_child = TestHandle{TestNode{42, {}}};
+    TestZipper z2 = z_at_depth;
+    z2.begin_overlay().insert_child(0, new_child).commit();
+    
+    // Navigate back to root
+    for (int i = 0; i < 5; ++i) {
+        z2 = z2.up();
+    }
+    
+    // Verify structural sharing
+    auto original_root = z1.root();
+    auto modified_root = z2.root();
+    
+    // Root should be different (new instance)
+    assert(&original_root.get() != &modified_root.get());
+    
+    // But unchanged children at root should be shared
+    assert(&original_root.get().children[0].get() == &modified_root.get().children[0].get());  // First child unchanged
+    assert(&original_root.get().children[2].get() == &modified_root.get().children[2].get());  // Third child unchanged
+    
+    // The modified path (middle child) should be new
+    assert(&original_root.get().children[1].get() != &modified_root.get().children[1].get());
+    
+    // Verify content correctness
+    // Navigate to the modification point in the new tree
+    TestZipper z_check = TestZipper(modified_root);
+    for (int i = 0; i < 5; ++i) {
+        z_check = z_check.down(1);
+    }
+    assert(z_check.focus().get().children[0].get().value == 42);  // New child is there
+}
+
+// Test overlay lifecycle edge cases
+void test_overlay_lifecycle() {
+    auto root = create_tree_with_n_children(5);
+    TestZipper z(root);
+    
+    // Test discard_overlay
+    z.begin_overlay();
+    assert(z.has_overlay());
+    auto new_child = TestHandle{TestNode{99, {}}};
+    z.insert_child(0, new_child);
+    z.discard_overlay();
+    assert(!z.has_overlay());
+    // Tree should be unchanged after discard
+    assert(z.root().get().children.size() == 5);
+    
+    // Test edit without overlay (should be no-op or controlled behavior)
+    TestZipper z2(root);
+    assert(!z2.has_overlay());
+    // Try to insert without overlay - implementation defines behavior
+    // Could be no-op, could begin overlay implicitly, or could assert
+    // For now, we expect implicit overlay creation
+    z2.insert_child(0, new_child);
+    assert(z2.has_overlay());  // Should have created overlay implicitly
+}
+
+// Test edit operations preserve correctness at various depths
+void test_deep_edit_correctness() {
+    // Test at depth 10
+    auto root = create_tree_depth(10, 2);
+    TestZipper z(root);
+    
+    // Navigate to depth 10
+    for (int i = 0; i < 10; ++i) {
+        z = z.down(0);
+    }
+    
+    // Perform edit and commit
+    auto new_child = TestHandle{TestNode{123, {}}};
+    z.begin_overlay().append_child(new_child).commit();
+    
+    // Verify child was added
+    assert(z.focus().get().children.size() == 1);
+    assert(z.focus().get().children[0].get().value == 123);
+    
+    // Navigate back up and verify path is updated
+    TestZipper z_up = z;
+    for (int i = 0; i < 10; ++i) {
+        z_up = z_up.up();
+    }
+    
+    // The root should reflect the change
+    auto final_root = z_up.root();
+    TestZipper z_verify(final_root);
+    for (int i = 0; i < 10; ++i) {
+        z_verify = z_verify.down(0);
+    }
+    assert(z_verify.focus().get().children.size() == 1);
+    assert(z_verify.focus().get().children[0].get().value == 123);
+}
+
 // Main function to run correctness tests
 int main(int argc, char** argv) {
     // Initialize benchmark first to parse args
@@ -457,6 +715,9 @@ int main(int argc, char** argv) {
         test_overlay_idempotent();
         test_commit_correctness();
         test_structural_sharing();
+        test_deep_structural_sharing();
+        test_overlay_lifecycle();
+        test_deep_edit_correctness();
         
         std::cout << "All correctness tests passed!\n" << std::flush;
     }
