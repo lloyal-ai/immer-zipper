@@ -145,25 +145,25 @@ endif()
 # ============================================================================
 
 if(ZIPPER_BUILD_TESTS)
-    # Sprint 0: Memory policy validation
-    add_executable(test_memory_policies_v2 tests/v2/test_memory_policies.cpp)
-    target_link_libraries(test_memory_policies_v2 PRIVATE 
-        immer-zipper
-        benchmark::benchmark
-    )
-    target_compile_features(test_memory_policies_v2 PRIVATE cxx_std_17)
-    add_test(NAME sprint0_memory_policies COMMAND test_memory_policies_v2)
-    set_tests_properties(sprint0_memory_policies PROPERTIES LABELS "v2;sprint0")
+    # # Sprint 0: Memory policy validation (removed - consolidated)
+    # add_executable(test_memory_policies_v2 tests/v2/test_memory_policies.cpp)
+    # target_link_libraries(test_memory_policies_v2 PRIVATE 
+    #     immer-zipper
+    #     benchmark::benchmark
+    # )
+    # target_compile_features(test_memory_policies_v2 PRIVATE cxx_std_17)
+    # add_test(NAME sprint0_memory_policies COMMAND test_memory_policies_v2)
+    # set_tests_properties(sprint0_memory_policies PROPERTIES LABELS "v2;sprint0")
     
-    # Sprint 0: Complete validation suite
-    add_executable(test_sprint0_validation tests/v2/test_sprint0_validation.cpp)
-    target_link_libraries(test_sprint0_validation PRIVATE 
-        immer-zipper
-        benchmark::benchmark
-    )
-    target_compile_features(test_sprint0_validation PRIVATE cxx_std_17)
-    add_test(NAME sprint0_validation COMMAND test_sprint0_validation)
-    set_tests_properties(sprint0_validation PROPERTIES LABELS "v2;sprint0;validation")
+    # # Sprint 0: Complete validation suite (removed - consolidated)
+    # add_executable(test_sprint0_validation tests/v2/test_sprint0_validation.cpp)
+    # target_link_libraries(test_sprint0_validation PRIVATE 
+    #     immer-zipper
+    #     benchmark::benchmark
+    # )
+    # target_compile_features(test_sprint0_validation PRIVATE cxx_std_17)
+    # add_test(NAME sprint0_validation COMMAND test_sprint0_validation)
+    # set_tests_properties(sprint0_validation PROPERTIES LABELS "v2;sprint0;validation")
     
     # Sprint 0: Combined complete validation suite
     add_executable(test_sprint0_complete tests/v2/test_sprint0_complete.cpp)
@@ -174,6 +174,16 @@ if(ZIPPER_BUILD_TESTS)
     target_compile_features(test_sprint0_complete PRIVATE cxx_std_17)
     add_test(NAME sprint0_complete COMMAND test_sprint0_complete)
     set_tests_properties(sprint0_complete PROPERTIES LABELS "v2;sprint0;complete")
+    
+    # Sprint 1: Navigation, Edit Operations, and Commit
+    add_executable(test_sprint1_operations tests/v2/test_sprint1_operations.cpp)
+    target_link_libraries(test_sprint1_operations PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(test_sprint1_operations PRIVATE cxx_std_17)
+    add_test(NAME sprint1_operations COMMAND test_sprint1_operations)
+    set_tests_properties(sprint1_operations PROPERTIES LABELS "v2;sprint1;operations")
 endif()
 
 # ============================================================================
@@ -181,21 +191,21 @@ endif()
 # ============================================================================
 
 if(ZIPPER_BUILD_BENCHMARKS)
-    # Sprint 0: Baseline benchmarks with O(log n) validation
-    add_executable(bench_baseline bench/v2/bench_baseline.cpp)
-    target_link_libraries(bench_baseline PRIVATE 
-        immer-zipper
-        benchmark::benchmark
-    )
-    target_compile_features(bench_baseline PRIVATE cxx_std_17)
+    # # Sprint 0: Baseline benchmarks (removed - file missing)
+    # add_executable(bench_baseline bench/v2/bench_baseline.cpp)
+    # target_link_libraries(bench_baseline PRIVATE 
+    #     immer-zipper
+    #     benchmark::benchmark
+    # )
+    # target_compile_features(bench_baseline PRIVATE cxx_std_17)
     
-    # Custom target for Sprint 0 exit criteria
-    add_custom_target(sprint0_exit_criteria
-        COMMAND bench_baseline --benchmark_format=console --benchmark_repetitions=10
-        DEPENDS bench_baseline
-        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-        COMMENT "Running Sprint 0 exit criteria benchmarks"
-    )
+    # # Custom target for Sprint 0 exit criteria
+    # add_custom_target(sprint0_exit_criteria
+    #     COMMAND bench_baseline --benchmark_format=console --benchmark_repetitions=10
+    #     DEPENDS bench_baseline
+    #     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    #     COMMENT "Running Sprint 0 exit criteria benchmarks"
+    # )
 endif()
 
 # ============================================================================

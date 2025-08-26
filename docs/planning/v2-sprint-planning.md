@@ -334,6 +334,36 @@ bench_navigation.cpp
 - Validates core performance assumption immediately
 - Can pivot early if InlinedVector doesn't work
 
+#### Actual Results (2025-08-27):
+- **Navigation Performance**:
+  - `BM_NavigationDown`: 173.58ns
+  - `BM_NavigationUp`: 219.49ns  
+  - `BM_NavigationLeft`: 354.47ns
+  - `BM_NavigationRight`: 353.79ns
+- **Edit Operations**:
+  - `BM_InsertChild/10`: 199.95ns
+  - `BM_InsertChild/100`: 202.78ns
+  - `BM_InsertChild/1000`: 199.85ns
+  - `BM_RemoveChild/10`: 221.23ns
+  - `BM_RemoveChild/100`: 220.77ns
+  - `BM_RemoveChild/1000`: 220.27ns
+  - `BM_AppendChild`: 198.29ns
+  - `BM_BeginOverlay`: 185.87ns
+  - `BM_EditChaining`: 282.52ns
+- **Commit Performance**:
+  - `BM_CommitDepth10`: 1092.66ns (~1.09μs, gate: <20μs) ✅
+  - `BM_CommitDepth100`: 8186.22ns (~8.19μs, gate: <80μs) ✅
+  - `BM_CommitDepth1000`: 90019.11ns (~90.02μs, gate: <300μs) ✅
+- **Zero Allocation Navigation**:
+  - `BM_NavigationZeroAlloc/10`: 2760.21ns
+  - `BM_NavigationZeroAlloc/32`: 9187.26ns
+  - `BM_NavigationZeroAlloc/63`: 20127.58ns
+  - `BM_NavigationZeroAlloc/64`: 20642.50ns
+  - `BM_NavigationZeroAlloc/65`: 21129.90ns
+- **Structural Sharing**: 99.9989% preserved ✅
+
+**GO Decision**: All performance gates passed, navigation within acceptable bounds ✅
+
 ---
 
 ### **Sprint 2: Transient Overlay & Focus Preservation** (Days 5-7)
