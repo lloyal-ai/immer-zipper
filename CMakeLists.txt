@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(immer-zipper VERSION 0.1.0 LANGUAGES CXX)
+project(immer-zipper VERSION 2.0.0 LANGUAGES CXX)
 
 # ============================================================================
 # Options (only for tests/examples/benchmarks, NOT for modules!)
@@ -141,271 +141,101 @@ if(ZIPPER_ENABLE_COVERAGE)
 endif()
 
 # ============================================================================
-# Tests (simplified - no module combinations!)
+# Sprint 0 - v2 Tests
+# ============================================================================
+
+if(ZIPPER_BUILD_TESTS)
+    # Sprint 0: Memory policy validation
+    add_executable(test_memory_policies_v2 tests/v2/test_memory_policies.cpp)
+    target_link_libraries(test_memory_policies_v2 PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(test_memory_policies_v2 PRIVATE cxx_std_17)
+    add_test(NAME sprint0_memory_policies COMMAND test_memory_policies_v2)
+    set_tests_properties(sprint0_memory_policies PROPERTIES LABELS "v2;sprint0")
+    
+    # Sprint 0: Complete validation suite
+    add_executable(test_sprint0_validation tests/v2/test_sprint0_validation.cpp)
+    target_link_libraries(test_sprint0_validation PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(test_sprint0_validation PRIVATE cxx_std_17)
+    add_test(NAME sprint0_validation COMMAND test_sprint0_validation)
+    set_tests_properties(sprint0_validation PROPERTIES LABELS "v2;sprint0;validation")
+    
+    # Sprint 0: Combined complete validation suite
+    add_executable(test_sprint0_complete tests/v2/test_sprint0_complete.cpp)
+    target_link_libraries(test_sprint0_complete PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(test_sprint0_complete PRIVATE cxx_std_17)
+    add_test(NAME sprint0_complete COMMAND test_sprint0_complete)
+    set_tests_properties(sprint0_complete PROPERTIES LABELS "v2;sprint0;complete")
+endif()
+
+# ============================================================================
+# Sprint 0 - v2 Benchmarks  
+# ============================================================================
+
+if(ZIPPER_BUILD_BENCHMARKS)
+    # Sprint 0: Baseline benchmarks with O(log n) validation
+    add_executable(bench_baseline bench/v2/bench_baseline.cpp)
+    target_link_libraries(bench_baseline PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(bench_baseline PRIVATE cxx_std_17)
+    
+    # Custom target for Sprint 0 exit criteria
+    add_custom_target(sprint0_exit_criteria
+        COMMAND bench_baseline --benchmark_format=console --benchmark_repetitions=10
+        DEPENDS bench_baseline
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        COMMENT "Running Sprint 0 exit criteria benchmarks"
+    )
+endif()
+
+# ============================================================================
+# Tests - v2 only (v1 has been removed)
 # ============================================================================
 
 if(ZIPPER_BUILD_TESTS)
     enable_testing()
     include(CTest)
     
-    # Unit tests with Catch2
-    if(TARGET Catch2::Catch2WithMain)
-        # Main unit test suite
-        add_executable(zipper_tests
-            tests/test_main.cpp
-            tests/unit/test_invariants.cpp
-        )
-        target_link_libraries(zipper_tests PRIVATE 
-            immer-zipper
-            Catch2::Catch2WithMain
-        )
-        target_compile_features(zipper_tests PRIVATE cxx_std_20)
-        add_test(NAME zipper_tests COMMAND zipper_tests)
-        set_tests_properties(zipper_tests PROPERTIES LABELS "unit;catch2")
-    endif()
-    
-    # Integration Tests
-    # Integration smoke test - verifies all patterns are available (Catch2)
-    add_executable(test_integration_smoke tests/integration/test_smoke_catch2.cpp)
-    target_link_libraries(test_integration_smoke PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_integration_smoke PRIVATE cxx_std_20)
-    add_test(NAME integration_smoke COMMAND test_integration_smoke)
-    set_tests_properties(integration_smoke PROPERTIES LABELS "integration;smoke;catch2")
-    
-    # Comprehensive test - OUTDATED API (TransientZipper/BranchingZipper navigation)
-    # add_executable(test_integration_comprehensive tests/integration/test_comprehensive.cpp)
-    # target_link_libraries(test_integration_comprehensive PRIVATE immer-zipper)
-    # add_test(NAME integration_comprehensive COMMAND test_integration_comprehensive)
-    
-    # Session semantics test - REQUIRES GTEST
-    # add_executable(test_session_semantics tests/integration/test_session_semantics.cpp)
-    # target_link_libraries(test_session_semantics PRIVATE immer-zipper)
-    # add_test(NAME session_semantics COMMAND test_session_semantics)
-    
-    # Batch helpers test is already using Catch2
-    add_executable(test_batch_helpers tests/integration/test_batch_helpers.cpp)
-    target_link_libraries(test_batch_helpers PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_batch_helpers PRIVATE cxx_std_20)
-    add_test(NAME batch_helpers COMMAND test_batch_helpers)
-    set_tests_properties(batch_helpers PROPERTIES LABELS "integration;performance;catch2")
-    
-    # Micro-beam performance test for Calibrate (simplified Catch2)
-    add_executable(test_microbeam tests/performance/test_microbeam_catch2.cpp)
-    target_link_libraries(test_microbeam PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_microbeam PRIVATE cxx_std_20)
-    add_test(NAME microbeam_performance COMMAND test_microbeam)
-    set_tests_properties(microbeam_performance PROPERTIES LABELS "performance;calibrate;catch2")
-    
-    # Full microbeam performance test (matches original)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/performance/test_microbeam_performance_catch2.cpp)
-        add_executable(test_microbeam_full tests/performance/test_microbeam_performance_catch2.cpp)
-        target_link_libraries(test_microbeam_full PRIVATE 
-            immer-zipper
-            Catch2::Catch2WithMain
-        )
-        target_compile_features(test_microbeam_full PRIVATE cxx_std_20)
-        add_test(NAME microbeam_full COMMAND test_microbeam_full)
-        set_tests_properties(microbeam_full PROPERTIES LABELS "performance;calibrate;catch2;full")
-    endif()
-    
-    # API Contract Test - verifies exact API surface (Catch2)
-    add_executable(test_api_contract tests/api_contract_test_catch2.cpp)
-    target_link_libraries(test_api_contract PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_api_contract PRIVATE cxx_std_20)
-    add_test(NAME api_contract COMMAND test_api_contract)
-    set_tests_properties(api_contract PROPERTIES LABELS "unit;contract;catch2")
-    
-    # Smoke test - verifies all modules compile and work (Catch2)
-    add_executable(test_smoke tests/smoke_test_catch2.cpp)
-    target_link_libraries(test_smoke PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_smoke PRIVATE cxx_std_20)
-    add_test(NAME smoke_test COMMAND test_smoke)
-    set_tests_properties(smoke_test PROPERTIES LABELS "smoke;catch2")
-    
-    # Persistence test - verifies new persistence module (Catch2)
-    add_executable(test_persistence_simple tests/integration/test_persistence_simple_catch2.cpp)
-    target_link_libraries(test_persistence_simple PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_persistence_simple PRIVATE cxx_std_20)
-    add_test(NAME persistence_simple COMMAND test_persistence_simple)
-    set_tests_properties(persistence_simple PROPERTIES LABELS "integration;persistence;catch2")
-    
-    # Performance tests (Catch2)
-    add_executable(test_deep_trees tests/performance/test_deep_trees_catch2.cpp)
-    target_link_libraries(test_deep_trees PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_deep_trees PRIVATE cxx_std_20)
-    add_test(NAME deep_trees COMMAND test_deep_trees)
-    set_tests_properties(deep_trees PROPERTIES LABELS "performance;catch2")
-    
-    add_executable(test_complex_trees tests/performance/test_complex_trees_catch2.cpp)
-    target_link_libraries(test_complex_trees PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_complex_trees PRIVATE cxx_std_20)
-    add_test(NAME complex_trees COMMAND test_complex_trees)
-    set_tests_properties(complex_trees PROPERTIES LABELS "performance;catch2")
-    
-    # Benchmark smoke test (only if benchmarks are built) - Catch2
-    if(ZIPPER_BUILD_BENCHMARKS)
-        add_executable(test_benchmark_smoke tests/integration/test_benchmark_smoke_catch2.cpp)
-        target_link_libraries(test_benchmark_smoke PRIVATE 
-            immer-zipper
-            Catch2::Catch2WithMain
-        )
-        target_compile_features(test_benchmark_smoke PRIVATE cxx_std_20)
-        add_test(NAME benchmark_smoke 
-                 COMMAND test_benchmark_smoke
-                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-        set_tests_properties(benchmark_smoke PROPERTIES LABELS "benchmark;smoke;catch2")
-    endif()
-    
-    # ========================================================================
-    # Phase 0 Critical Bug Tests (Expected to FAIL)
-    # ========================================================================
-    
-    # CalSession-style smoke test
-    add_executable(test_simulate_cal_session_smoke tests/unit/test_simulate_cal_session_smoke.cpp)
-    target_link_libraries(test_simulate_cal_session_smoke PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_simulate_cal_session_smoke PRIVATE cxx_std_20)
-    if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_simulate_cal_session_smoke PRIVATE IMZ_TRACK_ALLOCS)
-    endif()
-    add_test(NAME cal_session_smoke COMMAND test_simulate_cal_session_smoke)
-    set_tests_properties(cal_session_smoke PROPERTIES 
-        LABELS "cal-sim;smoke;phase2"
-    )
-    
-    # Phase 1 SUCCESS: Navigation allocations FIXED
-    add_executable(test_zero_alloc tests/performance/test_zero_alloc.cpp)
-    target_link_libraries(test_zero_alloc PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_zero_alloc PRIVATE cxx_std_20)
-    if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_zero_alloc PRIVATE IMZ_TRACK_ALLOCS)
-    endif()
-    add_test(NAME zero_alloc_navigation COMMAND test_zero_alloc)
-    set_tests_properties(zero_alloc_navigation PROPERTIES 
-        LABELS "phase1;success"
-        # NO LONGER FAILING - Phase 1 fixes this!
-    )
-    
-    # Critical Bug: LeafPatch children() allocation
-    add_executable(test_children_contract tests/unit/test_children_contract.cpp)
-    target_link_libraries(test_children_contract PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_children_contract PRIVATE cxx_std_20)
-    if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_children_contract PRIVATE IMZ_TRACK_ALLOCS)
-    endif()
-    add_test(NAME critical_leafpatch_bug COMMAND test_children_contract)
-    set_tests_properties(critical_leafpatch_bug PROPERTIES 
-        LABELS "critical;bug;phase0"
-        WILL_FAIL TRUE  # Expected to fail in Phase 0
-    )
-    
-    # Performance baseline test
-    add_executable(test_baseline tests/performance/test_baseline.cpp)
-    target_link_libraries(test_baseline PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_baseline PRIVATE cxx_std_20)
-    if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_baseline PRIVATE IMZ_TRACK_ALLOCS)
-    endif()
-    add_test(NAME performance_baseline COMMAND test_baseline)
-    set_tests_properties(performance_baseline PROPERTIES LABELS "baseline;performance;phase0")
-    
-    # Phase 1 Test: Deep navigation (beyond inline capacity)
-    add_executable(test_deep_navigation tests/performance/test_deep_navigation.cpp)
-    target_link_libraries(test_deep_navigation PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain
-    )
-    target_compile_features(test_deep_navigation PRIVATE cxx_std_20)
-    if(IMZ_TRACK_ALLOCS)
-        target_compile_definitions(test_deep_navigation PRIVATE IMZ_TRACK_ALLOCS)
-    endif()
-    add_test(NAME deep_navigation COMMAND test_deep_navigation)
-    set_tests_properties(deep_navigation PROPERTIES LABELS "phase1;overflow;stress")
+    # v2 tests will be added in subsequent sprints
+    # Sprint 1: Navigation tests
+    # Sprint 2: Overlay tests
+    # Sprint 3: Branching tests
+    # Sprint 4: Snapshot tests
+    # Sprint 5: Persistence tests
 endif()
 
 # ============================================================================
-# Examples
+# Examples - v2 examples will be added with each sprint
 # ============================================================================
 
 if(ZIPPER_BUILD_EXAMPLES)
-    add_executable(minimal_example examples/minimal.cpp)
-    target_link_libraries(minimal_example PRIVATE immer-zipper)
-    
-    add_executable(facade_example examples/facade_example.cpp)
-    target_link_libraries(facade_example PRIVATE immer-zipper)
+    # Sprint 1: Navigation example
+    # Sprint 2: Overlay/modification example
+    # Sprint 3: Branching example
+    # Sprint 4: Snapshot/time-travel example
+    # Sprint 5: Persistence example
 endif()
 
 # ============================================================================
-# Benchmarks
+# Benchmarks - v2 benchmarks for each sprint
 # ============================================================================
 
 if(ZIPPER_BUILD_BENCHMARKS)
-    # Navigation benchmarks
-    add_executable(bench_navigation bench/bench_navigation.cpp)
-    target_link_libraries(bench_navigation PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Modification benchmarks
-    add_executable(bench_modifications bench/bench_modifications.cpp)
-    target_link_libraries(bench_modifications PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Structural sharing benchmarks
-    add_executable(bench_structural bench/bench_structural.cpp)
-    target_link_libraries(bench_structural PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Depth performance benchmarks
-    add_executable(bench_depth bench/bench_depth.cpp)
-    target_link_libraries(bench_depth PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Complex tree benchmarks
-    add_executable(bench_complex bench/bench_complex.cpp)
-    target_link_libraries(bench_complex PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Main benchmark suite
-    add_executable(bench_main bench/bench_main.cpp)
-    target_link_libraries(bench_main PRIVATE immer-zipper benchmark::benchmark)
-    
-    # Structural equality optimization benchmarks
-    add_executable(bench_structural_equality bench/bench_structural_equality.cpp)
-    target_link_libraries(bench_structural_equality PRIVATE immer-zipper benchmark::benchmark)
-    
-    # TransientZipper performance benchmarks
-    add_executable(bench_transient bench/bench_transient.cpp)
-    target_link_libraries(bench_transient PRIVATE immer-zipper benchmark::benchmark)
+    # Sprint 1: Navigation benchmarks (zero-alloc verification)
+    # Sprint 2: Overlay benchmarks (O(n) rebuild verification)
+    # Sprint 3: Branching benchmarks (cheap fork verification)
+    # Sprint 4: Snapshot benchmarks (ring buffer performance)
+    # Sprint 5: Persistence benchmarks (structural sharing preservation)
 endif()
 
 # ============================================================================
@@ -454,14 +284,3 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/immer-zipper
 )
 
-# Phase 2 tests  
-if(BUILD_TESTING)
-    add_executable(test_focus_preservation tests/unit/test_focus_preservation.cpp)
-    target_link_libraries(test_focus_preservation PRIVATE 
-        immer-zipper
-        Catch2::Catch2WithMain)
-    target_compile_features(test_focus_preservation PRIVATE cxx_std_20)
-    add_test(NAME focus_preservation COMMAND test_focus_preservation)
-    set_tests_properties(focus_preservation PROPERTIES 
-        LABELS "phase2;focus;anchor")
-endif()
