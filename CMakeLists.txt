@@ -20,6 +20,55 @@ else()
     option(IMZ_TRACK_ALLOCS "Enable allocation tracking for tests" OFF)
 endif()
 
+# ============================================================================
+# Build Type Configuration
+# ============================================================================
+
+# Enforce Release mode for benchmarks to ensure valid performance measurements
+if(ZIPPER_BUILD_BENCHMARKS)
+    if(NOT CMAKE_BUILD_TYPE)
+        message(STATUS "CMAKE_BUILD_TYPE not set - defaulting to Release for benchmarks")
+        set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+    elseif(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+        message(WARNING 
+            "\n===========================================================\n"
+            "WARNING: Benchmarks built in ${CMAKE_BUILD_TYPE} mode!\n"
+            "Performance measurements will be invalid.\n"
+            "Recommend: cmake -DCMAKE_BUILD_TYPE=Release\n"
+            "===========================================================\n")
+    endif()
+endif()
+
+# Warn if no build type specified (except for multi-config generators)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    message(WARNING 
+        "CMAKE_BUILD_TYPE not specified. Defaulting to Debug.\n"
+        "For optimal performance use: cmake -DCMAKE_BUILD_TYPE=Release")
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+endif()
+
+# ============================================================================
+# Sanitizer Configuration - ONLY for debugging specific tests
+# ============================================================================
+option(ZIPPER_ENABLE_SANITIZERS "Enable sanitizers for correctness tests ONLY (incompatible with benchmarks)" OFF)
+
+# CRITICAL SAFETY: Sanitizers and benchmarks are mutually exclusive
+if(ZIPPER_ENABLE_SANITIZERS AND ZIPPER_BUILD_BENCHMARKS)
+    message(FATAL_ERROR 
+        "\nFATAL: Cannot enable sanitizers and benchmarks in the same build!\n"
+        "Sanitizers cause 2-5x performance degradation and invalidate benchmark results.\n\n"
+        "Use separate build directories:\n"
+        "  cmake -B build          -DZIPPER_BUILD_BENCHMARKS=ON   # For benchmarks\n"
+        "  cmake -B build_sanitized -DZIPPER_ENABLE_SANITIZERS=ON # For sanitized tests\n")
+endif()
+
+# SAFETY: No sanitizers in Release builds
+if(ZIPPER_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    message(FATAL_ERROR 
+        "\nFATAL: Sanitizers cannot be enabled in Release builds!\n"
+        "Sanitizers are for debugging only and severely impact performance.\n")
+endif()
+
 # NO MORE MODULE FLAGS! Everything is always included.
 
 # ============================================================================
@@ -75,6 +124,78 @@ if(ZIPPER_BUILD_BENCHMARKS)
     set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
     set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(benchmark)
+endif()
+
+# ============================================================================
+# Protected Sanitizer Configuration
+# ============================================================================
+if(ZIPPER_ENABLE_SANITIZERS)
+    # Verify compiler support
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU|AppleClang")
+        message(FATAL_ERROR 
+            "\nSanitizers require Clang or GCC compiler.\n"
+            "Current compiler: ${CMAKE_CXX_COMPILER_ID}\n")
+    endif()
+    
+    # Define sanitizer flags
+    set(SANITIZER_COMPILE_FLAGS 
+        -fsanitize=address,undefined
+        -fno-omit-frame-pointer
+        -fno-optimize-sibling-calls
+        -g
+        -O1  # Lower optimization for better stack traces
+    )
+    
+    set(SANITIZER_LINK_FLAGS
+        -fsanitize=address,undefined
+    )
+    
+    # CRITICAL: Whitelist of targets allowed to have sanitizers
+    # Benchmarks are NEVER in this list
+    set(SANITIZER_ALLOWED_TARGETS
+        test_inlined_vector
+        test_navigation_boundaries
+        test_overlay_operations
+        # NEVER: test_sprint0_complete, test_sprint1_complete (contain benchmarks!)
+        # NEVER: bench_navigation, bench_* or anything with benchmarks
+    )
+    
+    # Protected function to apply sanitizers with safety checks
+    function(apply_sanitizers_safe target)
+        # SAFETY CHECK 1: Target must be in whitelist
+        list(FIND SANITIZER_ALLOWED_TARGETS ${target} target_index)
+        if(${target_index} EQUAL -1)
+            message(FATAL_ERROR 
+                "\nFATAL: Target '${target}' is not in the sanitizer whitelist!\n"
+                "Only these targets can have sanitizers: ${SANITIZER_ALLOWED_TARGETS}\n")
+        endif()
+        
+        # SAFETY CHECK 2: Target name cannot contain "bench"
+        string(TOLOWER ${target} target_lower)
+        if(${target_lower} MATCHES "bench")
+            message(FATAL_ERROR 
+                "\nFATAL: Attempted to apply sanitizers to benchmark target '${target}'!\n"
+                "Benchmarks must NEVER have sanitizers applied.\n")
+        endif()
+        
+        # Apply sanitizer flags to the target
+        target_compile_options(${target} PRIVATE ${SANITIZER_COMPILE_FLAGS})
+        target_link_options(${target} PRIVATE ${SANITIZER_LINK_FLAGS})
+        
+        # Add compile definition for runtime checks
+        target_compile_definitions(${target} PRIVATE SANITIZERS_ENABLED=1)
+        
+        message(STATUS "✓ Sanitizers enabled for: ${target}")
+    endfunction()
+    
+    message(STATUS "Sanitizer build enabled - benchmarks disabled for safety")
+    message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
+    message(STATUS "Sanitizer flags: ${SANITIZER_COMPILE_FLAGS}")
+else()
+    # No-op function when sanitizers are disabled
+    function(apply_sanitizers_safe target)
+        # Do nothing - sanitizers are disabled
+    endfunction()
 endif()
 
 # ============================================================================
@@ -176,6 +297,9 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME navigation_boundaries COMMAND test_navigation_boundaries)
     set_tests_properties(navigation_boundaries PROPERTIES LABELS "correctness;navigation")
     
+    # Apply sanitizers if enabled (safe - in whitelist)
+    apply_sanitizers_safe(test_navigation_boundaries)
+    
     # Overlay operation tests  
     add_executable(test_overlay_operations tests/correctness/editing/test_overlay_operations.cpp)
     target_link_libraries(test_overlay_operations PRIVATE immer-zipper)
@@ -183,31 +307,53 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME overlay_operations COMMAND test_overlay_operations)
     set_tests_properties(overlay_operations PROPERTIES LABELS "correctness;editing")
     
-    # Comprehensive InlinedVector exception safety test suite
-    add_executable(test_inlined_vector_hardening tests/correctness/safety/test_inlined_vector_hardening.cpp)
-    target_link_libraries(test_inlined_vector_hardening PRIVATE immer-zipper)
-    target_compile_features(test_inlined_vector_hardening PRIVATE cxx_std_17)
-    add_test(NAME inlined_vector_hardening COMMAND test_inlined_vector_hardening)
-    set_tests_properties(inlined_vector_hardening PROPERTIES LABELS "correctness;safety;critical")
+    # Apply sanitizers if enabled (safe - in whitelist)
+    apply_sanitizers_safe(test_overlay_operations)
+    
+    # Comprehensive InlinedVector safety test suite (all tests consolidated)
+    add_executable(test_inlined_vector tests/correctness/safety/test_inlined_vector.cpp)
+    target_link_libraries(test_inlined_vector PRIVATE immer-zipper)
+    target_compile_features(test_inlined_vector PRIVATE cxx_std_17)
+    add_test(NAME inlined_vector COMMAND test_inlined_vector)
+    set_tests_properties(inlined_vector PROPERTIES LABELS "correctness;safety;critical;comprehensive")
+    
+    # Apply sanitizers if enabled (safe - in whitelist)
+    apply_sanitizers_safe(test_inlined_vector)
     
     # ========================================================================
-    # Performance Benchmarks
+    # Performance Benchmarks (only built when benchmarks are enabled)
     # ========================================================================
     
-    # Sprint 1 navigation benchmarks
-    add_executable(bench_navigation tests/performance/sprint1/bench_navigation.cpp)
+    if(ZIPPER_BUILD_BENCHMARKS)
+        # Sprint 1 navigation benchmarks - PROTECTED FROM SANITIZERS
+        add_executable(bench_navigation tests/performance/sprint1/bench_navigation.cpp)
     target_link_libraries(bench_navigation PRIVATE 
         immer-zipper
         benchmark::benchmark
     )
     target_compile_features(bench_navigation PRIVATE cxx_std_17)
     
+    # SAFETY: Mark as benchmark to prevent sanitizer contamination
+    set_target_properties(bench_navigation PROPERTIES
+        IS_BENCHMARK TRUE
+        EXCLUDE_FROM_SANITIZERS TRUE
+    )
+    
+        # Add compile-time protection
+        target_compile_definitions(bench_navigation PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+    endif()  # ZIPPER_BUILD_BENCHMARKS
+    
     # ========================================================================
     # Integration Tests (Full Sprint Validation)
     # ========================================================================
     
-    # Sprint 0 complete validation suite
-    add_executable(test_sprint0_complete tests/integration/test_sprint0_complete.cpp)
+    # Sprint tests contain benchmarks - only build when benchmarks are enabled
+    if(ZIPPER_BUILD_BENCHMARKS)
+        # Sprint 0 complete validation suite (contains benchmarks - NO SANITIZERS)
+        add_executable(test_sprint0_complete tests/integration/test_sprint0_complete.cpp)
     target_link_libraries(test_sprint0_complete PRIVATE 
         immer-zipper
         benchmark::benchmark
@@ -216,7 +362,19 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME sprint0_complete COMMAND test_sprint0_complete)
     set_tests_properties(sprint0_complete PROPERTIES LABELS "integration;sprint0")
     
-    # Sprint 1 complete validation suite
+    # SAFETY: This test contains benchmarks - NEVER apply sanitizers
+    set_target_properties(test_sprint0_complete PROPERTIES
+        IS_BENCHMARK TRUE
+        EXCLUDE_FROM_SANITIZERS TRUE
+    )
+    
+    # Add compile-time protection
+    target_compile_definitions(test_sprint0_complete PRIVATE
+        IS_BENCHMARK_BUILD=1
+        NDEBUG  # Ensure assertions are off for accurate measurements
+    )
+    
+    # Sprint 1 complete validation suite (contains benchmarks - NO SANITIZERS)
     add_executable(test_sprint1_complete tests/integration/test_sprint1_complete.cpp)
     target_link_libraries(test_sprint1_complete PRIVATE 
         immer-zipper
@@ -225,7 +383,20 @@ if(ZIPPER_BUILD_TESTS)
     target_compile_features(test_sprint1_complete PRIVATE cxx_std_17)
     add_test(NAME sprint1_complete COMMAND test_sprint1_complete)
     set_tests_properties(sprint1_complete PROPERTIES LABELS "integration;sprint1")
-endif()
+    
+    # SAFETY: This test contains benchmarks - protect from sanitizers
+    set_target_properties(test_sprint1_complete PROPERTIES
+        IS_BENCHMARK TRUE
+        EXCLUDE_FROM_SANITIZERS TRUE
+    )
+    
+        # Add compile-time protection
+        target_compile_definitions(test_sprint1_complete PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+    endif()  # ZIPPER_BUILD_BENCHMARKS
+endif()  # ZIPPER_BUILD_TESTS
 
 # ============================================================================
 # Sprint 0 - v2 Benchmarks  

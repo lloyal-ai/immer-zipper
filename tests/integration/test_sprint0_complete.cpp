@@ -15,6 +15,30 @@
  * 6. Thread safety (no crashes)
  */
 
+// ============================================================================
+// CRITICAL: Runtime protection against sanitizer contamination
+// ============================================================================
+#ifdef __has_feature
+  #if __has_feature(address_sanitizer)
+    #error "FATAL: Benchmarks compiled with AddressSanitizer! Performance measurements invalid. Use separate build without sanitizers."
+  #endif
+  #if __has_feature(undefined_behavior_sanitizer)
+    #error "FATAL: Benchmarks compiled with UndefinedBehaviorSanitizer! Performance measurements invalid."
+  #endif
+#endif
+
+#ifdef __SANITIZE_ADDRESS__
+  #error "FATAL: Benchmarks compiled with AddressSanitizer (GCC)! Performance measurements invalid."
+#endif
+
+#ifdef SANITIZERS_ENABLED
+  #error "FATAL: Benchmarks compiled with sanitizers enabled! Check CMake configuration."
+#endif
+
+#ifndef IS_BENCHMARK_BUILD
+  #error "FATAL: Benchmark not properly marked in CMake. Missing IS_BENCHMARK_BUILD definition."
+#endif
+
 #include <benchmark/benchmark.h>
 #include <immer/flex_vector.hpp>
 #include <immer/vector.hpp>

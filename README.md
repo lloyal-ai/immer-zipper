@@ -35,6 +35,26 @@ target_link_libraries(your_app PRIVATE immer-zipper)
 
 Requirements: C++17+, CMake 3.14+, [immer](https://github.com/arximboldi/immer)
 
+## 🔧 Building
+
+```bash
+# Quick build for production use
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+
+# Build with tests and benchmarks (auto-selects Release mode)
+cmake -B build_bench -DZIPPER_BUILD_BENCHMARKS=ON
+cmake --build build_bench
+
+# Development build with debug symbols
+cmake -B build_debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build_debug
+```
+
+> ⚠️ **Important**: Always use Release mode for benchmarks. Debug mode causes 10-100x slower performance.
+
+See [Build Configuration Guide](docs/build-configurations.md) for detailed options including sanitizers, coverage, and more.
+
 ## 💻 Quick Start
 
 ```cpp
@@ -279,6 +299,7 @@ On Apple M2 Pro (16GB):
 
 ## 📚 Documentation
 
+- [Build Configuration Guide](docs/build-configurations.md) - Build types, options, and workflows
 - [Thread Safety Guide](docs/guides/thread-safety.md)
 - [Transients Design](docs/transients-design.md)
 - [Transients User Guide](docs/modules/transients.md)
@@ -286,9 +307,10 @@ On Apple M2 Pro (16GB):
 ## 🤝 Contributing
 
 Contributions welcome! Please ensure:
-- Tests pass: `cmake --build build && ctest --test-dir build`
-- Performance benchmarks included for changes
+- Tests pass: `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build`
+- Performance benchmarks run in Release mode: `cmake -B build_bench -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON`
 - Documentation updated for API changes
+- See [Build Configuration Guide](docs/build-configurations.md) for build options
 
 ## 📄 License
 
