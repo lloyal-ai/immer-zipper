@@ -165,25 +165,66 @@ if(ZIPPER_BUILD_TESTS)
     # add_test(NAME sprint0_validation COMMAND test_sprint0_validation)
     # set_tests_properties(sprint0_validation PROPERTIES LABELS "v2;sprint0;validation")
     
-    # Sprint 0: Combined complete validation suite
-    add_executable(test_sprint0_complete tests/v2/test_sprint0_complete.cpp)
+    # ========================================================================
+    # Correctness Tests
+    # ========================================================================
+    
+    # Navigation boundary tests
+    add_executable(test_navigation_boundaries tests/correctness/navigation/test_navigation_boundaries.cpp)
+    target_link_libraries(test_navigation_boundaries PRIVATE immer-zipper)
+    target_compile_features(test_navigation_boundaries PRIVATE cxx_std_17)
+    add_test(NAME navigation_boundaries COMMAND test_navigation_boundaries)
+    set_tests_properties(navigation_boundaries PROPERTIES LABELS "correctness;navigation")
+    
+    # Overlay operation tests  
+    add_executable(test_overlay_operations tests/correctness/editing/test_overlay_operations.cpp)
+    target_link_libraries(test_overlay_operations PRIVATE immer-zipper)
+    target_compile_features(test_overlay_operations PRIVATE cxx_std_17)
+    add_test(NAME overlay_operations COMMAND test_overlay_operations)
+    set_tests_properties(overlay_operations PROPERTIES LABELS "correctness;editing")
+    
+    # InlinedVector exception safety test
+    add_executable(test_inlined_vector_exception_safety tests/correctness/safety/test_inlined_vector_exception_safety.cpp)
+    target_link_libraries(test_inlined_vector_exception_safety PRIVATE immer-zipper)
+    target_compile_features(test_inlined_vector_exception_safety PRIVATE cxx_std_17)
+    add_test(NAME inlined_vector_exception_safety COMMAND test_inlined_vector_exception_safety)
+    set_tests_properties(inlined_vector_exception_safety PROPERTIES LABELS "correctness;safety;critical")
+    
+    # ========================================================================
+    # Performance Benchmarks
+    # ========================================================================
+    
+    # Sprint 1 navigation benchmarks
+    add_executable(bench_navigation tests/performance/sprint1/bench_navigation.cpp)
+    target_link_libraries(bench_navigation PRIVATE 
+        immer-zipper
+        benchmark::benchmark
+    )
+    target_compile_features(bench_navigation PRIVATE cxx_std_17)
+    
+    # ========================================================================
+    # Integration Tests (Full Sprint Validation)
+    # ========================================================================
+    
+    # Sprint 0 complete validation suite
+    add_executable(test_sprint0_complete tests/integration/test_sprint0_complete.cpp)
     target_link_libraries(test_sprint0_complete PRIVATE 
         immer-zipper
         benchmark::benchmark
     )
     target_compile_features(test_sprint0_complete PRIVATE cxx_std_17)
     add_test(NAME sprint0_complete COMMAND test_sprint0_complete)
-    set_tests_properties(sprint0_complete PROPERTIES LABELS "v2;sprint0;complete")
+    set_tests_properties(sprint0_complete PROPERTIES LABELS "integration;sprint0")
     
-    # Sprint 1: Navigation, Edit Operations, and Commit
-    add_executable(test_sprint1_operations tests/v2/test_sprint1_operations.cpp)
-    target_link_libraries(test_sprint1_operations PRIVATE 
+    # Sprint 1 complete validation suite
+    add_executable(test_sprint1_complete tests/integration/test_sprint1_complete.cpp)
+    target_link_libraries(test_sprint1_complete PRIVATE 
         immer-zipper
         benchmark::benchmark
     )
-    target_compile_features(test_sprint1_operations PRIVATE cxx_std_17)
-    add_test(NAME sprint1_operations COMMAND test_sprint1_operations)
-    set_tests_properties(sprint1_operations PROPERTIES LABELS "v2;sprint1;operations")
+    target_compile_features(test_sprint1_complete PRIVATE cxx_std_17)
+    add_test(NAME sprint1_complete COMMAND test_sprint1_complete)
+    set_tests_properties(sprint1_complete PROPERTIES LABELS "integration;sprint1")
 endif()
 
 # ============================================================================

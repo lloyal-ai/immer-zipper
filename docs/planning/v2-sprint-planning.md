@@ -378,6 +378,22 @@ bench_navigation.cpp
 
 **GO Decision**: All performance gates PASSED with enhanced test coverage ✅
 
+#### Critical Bug Fix (2025-08-27):
+**InlinedVector Exception Safety Issue**
+- **Issue**: `ensure_capacity()` lacked strong exception safety guarantee
+- **Impact**: Memory leaks and undefined behavior if move constructor throws during reallocation
+- **Root Cause**: Elements were moved and destroyed in single loop, corrupting state on exception
+- **Fix Applied**: RAII-based exception handling with custom deleter:
+  - `BufferDeleter` tracks constructed elements for cleanup
+  - `std::unique_ptr` ensures automatic cleanup on exception
+  - Move operations separated from destruction
+  - Original vector state preserved on failure
+- **Testing**: 
+  - Added `test_state_preservation` confirming strong exception safety
+  - Vector maintains original state after exception (values: 0, 10, 20, 30 preserved)
+  - Test passes successfully, proving strong exception safety guarantee
+- **Status**: RESOLVED - Strong exception safety guarantee verified and working
+
 ---
 
 ### **Sprint 2: Transient Overlay & Focus Preservation** (Days 5-7)

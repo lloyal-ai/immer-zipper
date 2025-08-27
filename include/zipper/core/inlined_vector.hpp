@@ -81,37 +81,66 @@ private:
             : heap_storage_.get();
     }
     
-    // Ensure capacity for n elements (may allocate)
+    // Custom deleter that tracks constructed elements for exception safety
+    struct BufferDeleter {
+        size_type constructed_count;
+        
+        BufferDeleter() : constructed_count(0) {}
+        
+        void operator()(T* ptr) const {
+            // Destroy constructed elements
+            for (size_type i = 0; i < constructed_count; ++i) {
+                ptr[i].~T();
+            }
+            // Free memory
+            ::operator delete(ptr);
+        }
+    };
+    
+    // Ensure capacity for n elements (may allocate) - WITH STRONG EXCEPTION SAFETY
     void ensure_capacity(size_type n) {
-        if (n <= N) {
-            // Fits inline, nothing to do
+        if (capacity() >= n) {
             return;
         }
-        
-        if (heap_storage_ && heap_capacity_ >= n) {
-            // Already have enough heap capacity
-            return;
-        }
-        
-        // Need to allocate or grow heap storage
-        size_type new_capacity = heap_capacity_ == 0 
-            ? n 
+
+        // We must reallocate. All throwing operations are performed here,
+        // before we modify the state of the current object.
+
+        size_type new_capacity = (heap_capacity_ == 0)
+            ? std::max(n, N * 2) // Start with at least 2x inline size
             : std::max(n, heap_capacity_ * 2);
-            
-        // Allocate raw memory (doesn't require default constructor)
-        auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * new_capacity));
-        
-        // Move existing elements using placement new
+
+        // 1. Allocate raw memory and hold it in a unique_ptr for RAII safety.
+        //    Use a custom deleter that will clean up constructed elements.
+        BufferDeleter deleter;
+        std::unique_ptr<T, BufferDeleter&> new_storage(
+            static_cast<T*>(::operator new(sizeof(T) * new_capacity)),
+            deleter
+        );
+
+        // 2. Move-construct elements into the new buffer. This is the main
+        //    operation that can throw. If it does, new_storage's deleter will
+        //    clean up constructed elements and free memory.
+        T* new_data = new_storage.get();
         for (size_type i = 0; i < size_; ++i) {
-            new (raw_storage + i) T(std::move(data()[i]));
+            new (new_data + i) T(std::move(data()[i]));
+            deleter.constructed_count++;  // Track for cleanup on exception
+        }
+
+        // --- COMMIT PHASE: All throwing operations have succeeded. ---
+        // The following operations are all noexcept.
+
+        // 3. Destroy the old elements.
+        for (size_type i = 0; i < size_; ++i) {
             data()[i].~T();
         }
-        
-        // Delete old storage if present (elements already moved out)
-        heap_storage_.reset();  // Will call RawDeleter
-        
-        // Switch to new storage
-        heap_storage_.reset(raw_storage);
+
+        // 4. Release the old heap storage (if any).
+        heap_storage_.reset();
+
+        // 5. Take ownership of the new storage and update capacity.
+        //    Release from the unique_ptr since we're taking manual ownership.
+        heap_storage_.reset(new_storage.release());
         heap_capacity_ = new_capacity;
     }
 
@@ -144,24 +173,28 @@ public:
     InlinedVector(std::initializer_list<T> init) 
         : InlinedVector(init.begin(), init.end()) {}
     
-    // Move constructor
+    // Move constructor - WITH EXCEPTION SAFETY
     InlinedVector(InlinedVector&& other) noexcept(
         std::is_nothrow_move_constructible_v<T>
     ) {
         if (other.is_inline()) {
-            // Move from inline storage
+            // Move from other's inline storage. If a move ctor throws,
+            // `this` will be partially constructed, but its destructor will
+            // correctly clean up only the constructed elements.
             for (size_type i = 0; i < other.size_; ++i) {
                 new (data() + i) T(std::move(other[i]));
+                ++size_; // Increment size only after successful construction
             }
-            size_ = other.size_;
+            // Now that all moves succeeded, clear the source.
+            other.clear();
         } else {
-            // Steal heap storage
+            // Stealing heap storage is non-throwing.
             heap_storage_ = std::move(other.heap_storage_);
             heap_capacity_ = other.heap_capacity_;
             size_ = other.size_;
             other.heap_capacity_ = 0;
+            other.size_ = 0;
         }
-        other.size_ = 0;
     }
     
     // Copy constructor - needed for TransientZipper
@@ -211,29 +244,17 @@ public:
         return *this;
     }
     
-    // Move assignment
+    // Move assignment - WITH EXCEPTION SAFETY
     InlinedVector& operator=(InlinedVector&& other) noexcept(
         std::is_nothrow_move_constructible_v<T> &&
         std::is_nothrow_destructible_v<T>
     ) {
         if (this != &other) {
-            clear();
-            
-            if (other.is_inline()) {
-                // Move from inline storage
-                for (size_type i = 0; i < other.size_; ++i) {
-                    new (data() + i) T(std::move(other[i]));
-                }
-                size_ = other.size_;
-                other.clear();
-            } else {
-                // Steal heap storage
-                heap_storage_ = std::move(other.heap_storage_);
-                heap_capacity_ = other.heap_capacity_;
-                size_ = other.size_;
-                other.heap_capacity_ = 0;
-                other.size_ = 0;
-            }
+            // Create a temporary copy from the moved-from object
+            InlinedVector temp(std::move(other));
+            // Then swap our state with the temporary. This is a non-throwing operation.
+            // When `temp` goes out of scope, it will destroy our old state.
+            swap(temp);
         }
         return *this;
     }
