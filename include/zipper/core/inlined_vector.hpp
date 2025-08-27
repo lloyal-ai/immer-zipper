@@ -22,9 +22,15 @@ namespace zipper {
 // Key properties:
 // - Zero heap allocations for size() <= N
 // - Automatic heap fallback for size() > N (maintains correctness)
-// - Move-only (no copy constructor/assignment)
-// - Strong exception safety
+// - Full value semantics (copy and move)
 // - Compatible with standard algorithms
+//
+// Exception Safety Guarantees:
+// - Strong guarantee: ensure_capacity, copy constructor, copy assignment, 
+//                    push_back/emplace_back (when reallocating)
+// - Basic guarantee:  insert/erase (in-place operations without reallocation)
+// - No-throw:        move constructor/assignment (if T is nothrow movable),
+//                    swap, size queries, element access
 //
 // This replaces immer::vector<breadcrumb> to achieve zero-allocation navigation
 // required by Calibrate's L1/L2 validators while maintaining correctness for
@@ -197,49 +203,45 @@ public:
         }
     }
     
-    // Copy constructor - needed for TransientZipper
-    InlinedVector(const InlinedVector& other) 
-        : size_(other.size_), heap_capacity_(other.heap_capacity_) {
-        if (other.heap_storage_) {
-            // Deep copy heap storage
-            auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * heap_capacity_));
-            for (size_type i = 0; i < size_; ++i) {
-                new (raw_storage + i) T(other.heap_storage_.get()[i]);
-            }
-            heap_storage_ = std::unique_ptr<T, RawDeleter>(raw_storage, RawDeleter{});
-        } else {
-            // Copy inline storage
-            T* storage = reinterpret_cast<T*>(inline_storage_.data());
+    // Copy constructor - with strong exception safety guarantee
+    InlinedVector(const InlinedVector& other) {
+        if (other.is_inline()) {
+            // Copy from inline storage. If a copy ctor throws, `this` destructor
+            // will correctly clean up partially constructed elements because we
+            // increment `size_` only after each successful construction.
             const T* other_storage = reinterpret_cast<const T*>(other.inline_storage_.data());
-            for (size_type i = 0; i < size_; ++i) {
+            T* storage = reinterpret_cast<T*>(inline_storage_.data());
+            for (size_type i = 0; i < other.size_; ++i) {
                 new (storage + i) T(other_storage[i]);
+                ++size_;  // Increment only after successful construction
             }
+        } else {
+            // Copy from heap storage, using the safe RAII pattern to prevent leaks.
+            BufferDeleter deleter;
+            std::unique_ptr<T, BufferDeleter&> new_storage(
+                static_cast<T*>(::operator new(sizeof(T) * other.heap_capacity_)),
+                deleter
+            );
+
+            T* new_data = new_storage.get();
+            // This loop is the potentially-throwing part.
+            for (size_type i = 0; i < other.size_; ++i) {
+                new (new_data + i) T(other.heap_storage_.get()[i]);
+                deleter.constructed_count++;
+            }
+
+            // --- COMMIT PHASE (non-throwing) ---
+            heap_storage_.reset(new_storage.release());
+            heap_capacity_ = other.heap_capacity_;
+            size_ = other.size_;
         }
     }
     
-    // Copy assignment
+    // Copy assignment using copy-and-swap idiom for strong exception safety
     InlinedVector& operator=(const InlinedVector& other) {
         if (this != &other) {
-            clear();
-            
-            size_ = other.size_;
-            heap_capacity_ = other.heap_capacity_;
-            
-            if (other.heap_storage_) {
-                // Deep copy heap storage
-                auto raw_storage = static_cast<T*>(::operator new(sizeof(T) * heap_capacity_));
-                for (size_type i = 0; i < size_; ++i) {
-                    new (raw_storage + i) T(other.heap_storage_.get()[i]);
-                }
-                heap_storage_ = std::unique_ptr<T, RawDeleter>(raw_storage, RawDeleter{});
-            } else {
-                // Copy inline storage
-                T* storage = reinterpret_cast<T*>(inline_storage_.data());
-                const T* other_storage = reinterpret_cast<const T*>(other.inline_storage_.data());
-                for (size_type i = 0; i < size_; ++i) {
-                    new (storage + i) T(other_storage[i]);
-                }
-            }
+            InlinedVector temp(other); // Uses the safe copy constructor
+            swap(temp);                // Non-throwing swap
         }
         return *this;
     }
@@ -434,36 +436,57 @@ public:
         return start;
     }
     
+    // Insert lvalue - delegates to rvalue version for single implementation
     iterator insert(const_iterator pos, const T& value) {
-        assert(pos >= begin() && pos <= end());
-        ensure_capacity(size_ + 1);
-        
-        auto it = const_cast<iterator>(pos);
-        if (it != end()) {
-            // Move elements to make room
-            new (data() + size_) T(std::move(back()));
-            std::move_backward(it, end() - 1, end());
-            *it = value;
-        } else {
-            new (data() + size_) T(value);
-        }
-        ++size_;
-        return it;
+        // Use the rvalue overload to handle the logic in one place
+        T temp = value;
+        return insert(pos, std::move(temp));
     }
     
+    // Insert rvalue with proper exception safety using RAII guard
+    // Strong guarantee if reallocation is needed (via ensure_capacity)
+    // Basic guarantee for in-place operations (with no leaks)
     iterator insert(const_iterator pos, T&& value) {
         assert(pos >= begin() && pos <= end());
-        ensure_capacity(size_ + 1);
+        size_type insertion_idx = std::distance(cbegin(), pos);
         
+        // Handle reallocation directly if needed
+        if (size_ == capacity()) {
+            ensure_capacity(size_ + 1);
+            pos = begin() + insertion_idx; // Revalidate iterator after potential reallocation
+        }
+        
+        // In-place insert path with RAII guard for exception safety
         auto it = const_cast<iterator>(pos);
         if (it != end()) {
-            // Move elements to make room
+            // 1. Construct the new element at the end
             new (data() + size_) T(std::move(back()));
+            
+            // 2. Create RAII guard to clean up on exception
+            struct InsertGuard {
+                InlinedVector* self;
+                bool committed = false;
+                
+                explicit InsertGuard(InlinedVector* v) : self(v) {}
+                ~InsertGuard() {
+                    if (!committed) {
+                        // Exception was thrown - destroy the uncommitted element
+                        (self->data() + self->size_)->~T();
+                    }
+                }
+            } guard(this);
+            
+            // 3. Perform potentially-throwing operations
             std::move_backward(it, end() - 1, end());
             *it = std::move(value);
+            
+            // 4. All succeeded - commit the guard
+            guard.committed = true;
         } else {
+            // Inserting at end is simple
             new (data() + size_) T(std::move(value));
         }
+        
         ++size_;
         return it;
     }

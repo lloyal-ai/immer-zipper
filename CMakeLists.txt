@@ -183,12 +183,12 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME overlay_operations COMMAND test_overlay_operations)
     set_tests_properties(overlay_operations PROPERTIES LABELS "correctness;editing")
     
-    # InlinedVector exception safety test
-    add_executable(test_inlined_vector_exception_safety tests/correctness/safety/test_inlined_vector_exception_safety.cpp)
-    target_link_libraries(test_inlined_vector_exception_safety PRIVATE immer-zipper)
-    target_compile_features(test_inlined_vector_exception_safety PRIVATE cxx_std_17)
-    add_test(NAME inlined_vector_exception_safety COMMAND test_inlined_vector_exception_safety)
-    set_tests_properties(inlined_vector_exception_safety PROPERTIES LABELS "correctness;safety;critical")
+    # Comprehensive InlinedVector exception safety test suite
+    add_executable(test_inlined_vector_hardening tests/correctness/safety/test_inlined_vector_hardening.cpp)
+    target_link_libraries(test_inlined_vector_hardening PRIVATE immer-zipper)
+    target_compile_features(test_inlined_vector_hardening PRIVATE cxx_std_17)
+    add_test(NAME inlined_vector_hardening COMMAND test_inlined_vector_hardening)
+    set_tests_properties(inlined_vector_hardening PROPERTIES LABELS "correctness;safety;critical")
     
     # ========================================================================
     # Performance Benchmarks
