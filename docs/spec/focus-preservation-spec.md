@@ -1,236 +1,121 @@
-Here’s a clean, immer-native, and performance-aware **Focus Preservation v1.0 (spec)** that aligns with our Sprint-0 evidence and your push-backs. I’ve anchored every load-bearing claim in the official immer docs.
+# Focus Preservation (Perf-Preserving) — CalSession/Immer-Zipper
 
-# Focus Preservation v1.0 (spec)
+## 0) Scope & goals
 
-## 0) Scope and goals
+Preserve the **logical focus** (cursor) across `commit()` so that the returned zipper remains at “the same place” in the tree as before commit, without changing our asymptotics:
 
-* **In-scope (Sprint 2)**: preserve logical focus across edits (insert/remove/replace/append/move) performed inside an overlay; resolve the new focus (index and path) at `commit()`, rebuild the spine to the root, and return a new immutable root.
-* **Out of scope (later sprints)**: cross-branch focus mapping, time-travel rebase, serialization of overlays, multi-root transforms.
+* **Nav:** O(1) per hop (Huet zipper property). ([gallium.inria.fr][1], [st.cs.uni-saarland.de][2], [Cambridge University Press & Assessment][3])
+* **Commit:** O((d+k)·log f) where d = depth focus→root, k = edits at the focus’s parent, f = local fan-out (from `flex_vector`). ([sinusoid.es][4], [public.sinusoid.es][5])
+* **Extra work for focus preservation:** +O(d) path rebuild (pure navigation), which does not change the overall class. ([gallium.inria.fr][1])
 
-**Why immer-native**
-Focus is preserved by replaying edits against persistent vectors of children; we rely on structural sharing and O(log N) updates of `flex_vector`/`vector`, and immutability of `box<T>` wrapping recursive nodes. These are the intended usage patterns of the library: immutable values with structural sharing and value semantics, and all mutations expressed as “return new value” operations. ([Sinusoides][1])
+## 1) Definitions
 
----
+* **Breadcrumb path**: stack of crumbs (parent handle + child index) from root to focus, held in `absl::InlinedVector` sized for our p95 depth (zero allocs on hot path). ([abseil.io][6], [ROS Documentation][7])
+* **Overlay**: per-step edit log (insert/remove/replace/append) scoped to the **focused parent**; no I/O; normalized at commit.
+* **Logical focus**: the node that a user would consider “the same place,” defined by the **post-edit index remap** at the focused parent plus unchanged ancestor indices.
 
-## 1) Dependencies & invariants
+## 2) Invariants
 
-### 1.1 Memory policy (hot path vs boundary)
+1. After `commit()`, the zipper’s focus and breadcrumb path refer to the **remapped logical location**.
+2. If the focused child was **removed**, behavior follows a **policy** (see §6).
+3. Replay determinism: identical inputs (logits tape + seeds + overlay) → identical path and focus after commit.
 
-* **Internal operations** (overlay, index remaps, spine rebuild): `HotPathMemoryPolicy = memory_policy<unsafe_free_list_heap_policy<malloc_heap>, unsafe_refcount_policy, no_lock_policy, no_transience_policy>`. Justification: default policy uses **thread-safe** refcounting; we measured \~2× overhead vs unsafe in tight loops. The docs confirm the default uses thread-safe refcounting and that an **unsafe\_refcount\_policy** exists for single-threaded hot paths. ([Sinusoides][2])
-* **Publication boundary** (e.g., `publish_root`, background readers): wrap the boxed root in `immer::atom<box<Node, SharedMP>>` to get thread-safe publication semantics while keeping internal hot loops fast. The docs define `atom<T>` as a thread-safe box with the caveat that using a thread-unsafe refcount policy inside makes the atom itself unsafe. ([Sinusoides][3])
+## 3) Complexity & budgets (unchanged)
 
-> Note: assignment (`operator=`) on variables is the only mutating operation and **is not thread-safe**; all container methods are `const` and are thread-safe to share. This informs our boundary design (publish/replace whole roots). ([Sinusoides][1])
+* `flex_vector` child ops (`set/insert/erase`) are **O(log f)**; concatenate/slice/log-ops are logarithmic in size. ([sinusoid.es][4])
+* Rebuilding the ancestor spine performs one such op per level → **O(d·log f)**; applying k parent-local edits adds **O(k·log f)**; total **O((d+k)·log f)**. ([public.sinusoid.es][5])
+* Focus-path rebuild is bounded **O(d)** with O(1) per hop (zipper property). ([gallium.inria.fr][1])
+* Optional transient batching is **O(1)** to enter/exit; keeps the same asymptotics, improves constants for many edits on one parent. ([Clojure][8])
 
-### 1.2 Container choices
+## 4) Commit algorithm (with focus preservation)
 
-* **Children**: `immer::flex_vector<handle, HotPathMP>` for O(log N) insert/erase and cheap concatenation; convertible from `vector` in O(1) when needed. The docs show `flex_vector(vector)` is O(1). ([Sinusoides][4])
-* **Node**: `struct Node { ...; flex_vector<box<Node>> children; }` with recursion enabled by `box<T>`; `box<T>::update` returns a new box by applying a pure function. ([Sinusoides][4])
-* **Path**: **Sprint-1/2** keeps `InlinedVector<Breadcrumb,64>` (zero allocations ≤64); we may migrate to `immer::vector<size_t>` later when path sharing/branching pressure appears.
+**Inputs**: `root`, `path[0..d-1]` (crumbs), `focus`, `overlay` (edits for focus’s parent).
+**Outputs**: `root'`, `path'`, `focus'` preserving logical location.
 
----
+1. **No-op short-circuit**
+   If `overlay.empty()` → return `(root, path, focus)` unchanged. O(1).
 
-## 2) Types (public surface; names illustrative)
+2. **Normalize edit order (determinism & index stability)**
+   Sort the parent-local edits into:
+   **removes (desc) → replaces (asc) → inserts (asc) → appends**.
+   This prevents index drift when multiple edits touch the same parent. (Standard approach for persistent vectors.) ([public.sinusoid.es][5])
 
-```cpp
-template<typename Node>
-class Zipper {
-public:
-  using node_type    = Node;
-  using handle       = immer::box<Node, HotPathMP>;
-  using children_t   = immer::flex_vector<handle, HotPathMP>;
+3. **Compute post-edit index remap**
+   From the normalized sequence, compute a **pure function** `remap(old_index) -> new_index|Removed`. (This is O(k).)
 
-  // Navigation (already present)
-  Zipper down(size_t i) const;
-  Zipper up() const;
-  Zipper left() const;
-  Zipper right() const;
+4. **Apply edits at focused parent**
+   Use persistent `flex_vector` ops to produce the new children array in **O(k·log f)**; materialize the updated parent node.
 
-  // Overlay lifecycle
-  Zipper begin_overlay() const;          // no-op if already begun
-  bool   has_overlay() const;
-  Zipper discard_overlay() const;
-  Zipper commit() const;                 // applies edits, remaps focus, rebuilds to root
+5. **Rebuild ancestor spine**
+   Bubble the changed child handle up to the root: one `set` per ancestor → **O(d·log f)**.
 
-  // Edits (single Zipper identity during speculation)
-  Zipper with_focus(handle h) const;     // replace focus node
-  Zipper insert_child(size_t idx, handle h) const;
-  Zipper remove_child(size_t idx) const;
-  Zipper append_child(handle h) const;
-  Zipper move_child(size_t from, size_t to) const;
+6. **Derive the post-commit focus target**
 
-  // Accessors
-  const Node& focus() const;
-  const handle& root() const;
-  size_t depth() const;
-};
-```
+   * If the original focus child still exists: `target_index = remap(old_index)`.
+   * If **Removed**: apply policy (Nearest/Parent; §6) to choose a valid sibling or the parent as new focus.
 
----
+7. **Rebuild breadcrumbs (focus preservation)**
+   Walk from `root'` down using the recorded ancestor indices (unchanged) and `target_index` at the focused parent level to reconstruct `path'` and `focus'`. Cost **O(d)** with O(1) per hop. ([gallium.inria.fr][1])
 
-## 3) Overlay model
+8. **Return** `(root', path', focus')`.
 
-### 3.1 Representation
+> **Net complexity:** unchanged **O((d+k)·log f)** for commit, plus **O(d)** nav to rebuild the path (subsumed in practice). ([sinusoid.es][4], [public.sinusoid.es][5])
 
-```cpp
-struct TransientOverlay {
-  struct Edit {
-    enum class Op { Insert, Remove, Replace, Append, Move };
-    size_t idx, idx2;   // idx2 used by Move
-    handle val;         // for Insert/Replace/Append
-  };
+## 5) Data & storage
 
-  // Edits are captured in order and replayed on commit
-  immer::flex_vector<Edit, HotPathMP> edits;
+* Breadcrumbs live in `absl::InlinedVector<Crumb, INLINE_DEPTH>`; choose `INLINE_DEPTH` to cover ≥p95 depth to avoid allocations on hot path (document your chosen value). ([abseil.io][6])
+* The commit creates **O(d)** new nodes (structural sharing); no other allocations are introduced by focus preservation.
 
-  // Focus index bookkeeping
-  size_t original_focus_idx;  // index at overlay start
-  size_t current_focus_idx;   // remapped after each edit
+## 6) Focus-removed policies
 
-  // Optional staged focus node replacement
-  std::optional<handle> staged_focus;
+* **Nearest (default):** pick right sibling if available, else left; stay at the same parent.
+* **Parent:** promote focus to the parent node.
+  Each policy yields a single deterministic `target_index` (or “parent”) given the normalized edits. Record which policy was used in telemetry.
 
-  // (Optional) batch append cache (can be dropped if premature)
-  immer::flex_vector<handle, HotPathMP> batched_appends;
-};
-```
+## 7) Determinism & telemetry (CAR)
 
-**Why `flex_vector` for edits?** It is the native persistent sequence with O(log N) inserts/erasures and efficient concatenation, suitable for complex edit logs without reinventing structures. ([Sinusoides][4])
+Emit the following on each commit:
 
-### 3.2 Edit API (no intermediate Zipper allocations)
+* `car.commit.depth_d`, `car.commit.k_parent_edits`, `car.commit.f_local`
+* `car.commit.edit_normalized` (bool), `car.commit.used_transient` (bool)
+* `car.focus.old_index`, `car.focus.new_index`, `car.focus.policy`
+* `car.commit.t_us` (wall time), `car.nav.path_rebuild_us`
+  These fields ensure reproducible replays and allow us to validate scaling vs `(d+k)` and log-factor behavior. (Background on persistent vectors and their log behavior: RRB vector papers.) ([cs.purdue.edu][9], [infoscience.epfl.ch][10])
 
-* Each editor method appends an `Edit` and updates `current_focus_idx` via **local remap** (Section 4), returning a *new Zipper with the same overlay identity* (persistent Zipper, but path/overlay are shared structurally).
-* No in-place mutation of the underlying persistent containers; all transformations produce new values, as intended by immer’s design. ([Sinusoides][1])
+## 8) SLO & gating
 
----
+* **SLOs:** keep p99 commit within profile budgets (e.g., ≤300 µs at high depth; typical ≤150 µs).
+* **CI gates:** include microbenches for `(d,k,f)` sweeps; assert linearity vs `(d+k)` and no allocs during path rebuild.
 
-## 4) Focus remapping algorithm
+## 9) Safety & edge cases
 
-### 4.1 Local remap on each edit (overlay-time)
+* **Out-of-range indices**: guard and convert to `Removed` → policy applies.
+* **Empty parent post-edits**: `Nearest` becomes “no right/left”; fall back to `Parent`.
+* **Concurrent edits:** overlay is single-parent by contract; if the model evolves, reject multi-parent overlays in the hot path.
+* **Transient use:** only when `k ≥ K_TRANSIENT` and all edits hit the same parent; entering/exiting is O(1). ([Clojure][8])
 
-Let `fi` be `current_focus_idx` before the edit.
+## 10) Test plan (minimal but decisive)
 
-* **Insert(i)**
-  If `i <= fi`, then `fi' = fi + 1`; else `fi' = fi`.
-* **Append**
-  No change if appending after focus (`fi' = fi`).
-* **Remove(i)**
-  If `i < fi`, then `fi' = fi − 1`;
-  If `i == fi`, focus now points to the “next logical” item:
-  `fi' = min(fi, new_size−1)` and mark “focus\_touched=true”.
-* **Replace(i)**
-  If `i == fi`, focus stays at `fi' = fi` but we mark `focus_touched=true` (content changed).
-* **Move(from,to)**
-  Remove remap then insert remap in a single step:
-
-  * Compute `fi1` after removing at `from`
-  * Compute `fi2` after inserting at `to'` (where `to'` is `to` adjusted if `from < to`)
-  * Set `fi' = fi2`.
-
-We apply this incrementally for each appended edit and keep `current_focus_idx` up to date. These rules are standard index arithmetic over persistent vectors; we rely on immer’s O(log N) semantics only at **commit** time when we actually rewrite children. ([Sinusoides][4])
-
-### 4.2 Commit-time authoritative remap
-
-At `commit()` we deterministically replay the log on the **focus parent’s** children to compute:
-
-1. **new children**; 2) **new focus index**; 3) **new focus handle** (if focus moved or was replaced).
-
-All transformations are expressed as:
-
-* `children = children.insert(i, h)`
-* `children = children.erase(i)`
-* `children = children.set(i, h)`
-* `children = children.push_back(h)`
-
-These are precisely the persistent operations immer provides with logarithmic cost and structural sharing. ([Sinusoides][4])
+* **Path invariant:** random tree + random path + random normalized edits → after commit, `path'` replay down from `root'` lands exactly on `focus'`.
+* **Removed cases:** enumerate small parents; verify `Nearest`/`Parent` choices deterministically.
+* **Asymptotics:** sweep `(d,k,f)`; check linear fit of time vs `(d+k)` with slope increasing modestly with `f` (log factor).
+* **Replay:** fixed seed/profile yields identical `path'/focus'` and CAR.
 
 ---
 
-## 5) Commit algorithm
+### Why this preserves performance
 
-### 5.1 Outline
+* We keep the **zipper** for nav (O(1)/hop), so rebuilding a d-deep path is **O(d)** and allocation-free under inline breadcrumbs. ([gallium.inria.fr][1], [abseil.io][6])
+* All structural changes stay in the `flex_vector` commit path—**logarithmic in fan-out** as per immer/RRB theory—so the complexity class of writes stays **O((d+k)·log f)**. ([sinusoid.es][4], [public.sinusoid.es][5])
 
-1. **Resolve focus parent**: from `path_` and `focus_`.
-2. **Apply edits** to the parent’s `children_t` in order, producing `children'` and final `focus_idx'`.
-3. **Produce new focus handle**:
 
-   * If `staged_focus` present → `focus' = *staged_focus`
-   * Else if focus survived → `focus' = children'[focus_idx']`
-   * Else (removed & no successor) → focus becomes parent (explicit policy).
-4. **Rebuild spine to root**: Walk path upward, replacing the changed child at each ancestor using `.set(index, child)` to produce new parents. This is **O(depth)** and leverages structural sharing precisely as immer intends persistent updates to be expressed. ([Sinusoides][1])
-5. **Return** new `Zipper` with `root'` and focus resolved; clear overlay.
-
-### 5.2 Complexity & sharing
-
-* Each child-level edit is **O(log N)** (vector trie path copy), sharing the rest of the structure. The spine rebuild is **O(depth)** (one set per ancestor). Immer’s design explicitly calls out that operations return new values and reuse unchanged structure (“structural sharing”). ([Sinusoides][1])
-
-### 5.3 (Optional) transient fast-path
-
-For **large batches** on a single parent (many edits), we may:
-
-* Convert `children` → `flex_vector_transient`, perform a batch, then `.persistent()` back. Conversions are O(1) and designed for “do many ops, then persist” patterns; the design doc shows transient round-trip as O(1) and beneficial only for multiple mutations. ([Sinusoides][1])
-  Policy: only enable when `edits.size() >= TRANSIENT_THRESHOLD` to avoid premature optimization.
-
----
-
-## 6) Boundary publication (optional CI gate)
-
-When we publish a new root to other threads:
-
-* Store/replace inside `immer::atom<box<Node, SharedMP>>` and use `atom.update(fn)` or `store` to swap roots atomically. The docs define `atom` semantics and note the purity requirement for its `update` function. ([Sinusoides][3])
-* CI **publish-root** gate (optional): ensure `atom` publication overhead is within X% of hot-path + refcount fence (configurable), because default refcounting is atomic and heavier; the docs confirm default refcounting is atomic (**thread-safe**). ([Sinusoides][2])
-
----
-
-## 7) Edge-cases & policies
-
-* **Focus removed**: if the last child was removed and there’s no successor, fallback to `parent` (policy `OnRemoved::Parent`), else to nearest surviving sibling (policy `OnRemoved::Nearest`). Keep as enum for tests.
-* **Multiple edits around focus**: master remap rules (4.1) are applied edit-by-edit; commit replays to be authoritative.
-* **Moves creating no-ops**: moving an item to the same slot is a no-op (coalesced out).
-* **Index out of range**: edits become **total functions** → quietly ignored (logged as skipped) to enable batch application without exceptions.
-
----
-
-## 8) Test plan (Sprint-2)
-
-1. **Determinism**: same edit log → same new focus/path/root identity; include path-identity assertions via `identity()` helpers where available. ([Sinusoides][4])
-2. **Structural sharing**: count nodes shared before/after single insert/remove near focus; ensure large majority shared (sanity check). (Supports the structural sharing guarantee.) ([Sinusoides][1])
-3. **Complexity**: micro-bench `insert/erase/set` against `flex_vector` sizes (10, 100, 1k, 10k) to validate o(log N) trend. ([Sinusoides][4])
-4. **Transient threshold**: for ≥K edits on one parent, ensure transient path is faster than persistent path by configurable margin (docs: use transients when doing “batches of updates”). ([Sinusoides][1])
-5. **Removal policy**: verify `OnRemoved::Parent` vs `Nearest` behaviors with exhaustive small-N cases.
-6. **Thread-safety boundary**: publish via `atom` and hammer readers/writers; docs: atom is thread-safe if using thread-safe refcount policy. ([Sinusoides][3])
-
----
-
-## 9) CI gates
-
-* **Complexity trend**: GBench regressions on focus-parent edits (insert/erase/move) at sizes \[10,100,1k,10k]; fail if slope deviates from o(log N) envelope.
-* **HotPath vs Shared overhead**: assert **relative** overhead of SharedMP (publication) vs HotPathMP stays within agreed budget (not an absolute ceiling). Docs: default refcount is atomic; unsafe exists for single-threaded hot loops. ([Sinusoides][2])
-* **Determinism**: fixed-seed edit logs produce identical root identities & focus indices across runs.
-
----
-
-## 10) Worked example (commit on parent with mixed edits)
-
-Given parent children `[A,B,C,D]`, `focus_idx=2 (C)` and edits:
-
-1. `Insert(1, X)`
-2. `Remove(2)`    // removes original B if applied after 1, else C before 1
-3. `Move(3→1)`
-4. `Replace(2, Y)`
-
-We apply 4.1 remap rules as we append edits; `commit()` then replays on the parent’s `flex_vector` (O(log N) each) and rebuilds ancestors to the root (O(depth)) using `.set()`. All steps produce new values and preserve sharing of untouched structure, exactly the immer style. ([Sinusoides][1])
-
----
-
-### Why this is “immer-first” and not premature optimization
-
-* We use **immer containers and APIs everywhere** (`box`, `flex_vector`, transients) and lean on persistent semantics and structural sharing as primary mechanisms. ([Sinusoides][4])
-* We keep performance-critical **policy** decisions where they belong (HotPath vs Shared) instead of bespoke container rewrites; the docs explicitly separate policy knobs like refcount and heaps. ([Sinusoides][2])
-* We reserve transients for bona-fide batches in one parent, as recommended by the maintainers (O(1) conversions, use only if doing many changes). ([Sinusoides][1])
-
-If you want, I can drop this into the repo as `docs/spec/focus-preservation-v1.md` and add a minimal GBench + GoogleTest suite scaffolding that mirrors the CI gates above.
-
-[1]: https://sinusoid.es/immer/design.html "Design — immer 0.0.0 documentation"
-[2]: https://sinusoid.es/immer/memory.html "Memory management — immer 0.0.0 documentation"
-[3]: https://sinusoid.es/immer/utilities.html "Utilities — immer 0.0.0 documentation"
-[4]: https://sinusoid.es/immer/containers.html "Containers — immer 0.0.0 documentation"
+[1]: https://gallium.inria.fr/~huet/PUBLIC/zip.pdf?utm_source=chatgpt.com "FUNCTIONAL PEARLS The Zipper - Inria"
+[2]: https://www.st.cs.uni-saarland.de/edu/seminare/2005/advanced-fp/docs/huet-zipper.pdf?utm_source=chatgpt.com "FUNCTIONAL PEARL The Zipper - uni-saarland.de"
+[3]: https://www.cambridge.org/core/journals/journal-of-functional-programming/article/zipper/0C058890B8A9B588F26E6D68CF0CE204?utm_source=chatgpt.com "The Zipper | Journal of Functional Programming | Cambridge Core"
+[4]: https://sinusoid.es/immer/containers.html?utm_source=chatgpt.com "Containers — immer 0.0.0 documentation - sinusoid"
+[5]: https://public.sinusoid.es/misc/immer/immer-icfp17.pdf?utm_source=chatgpt.com "Persistence for the Masses: RRB-Vectors in a Systems Language - sinusoid"
+[6]: https://abseil.io/docs/cpp/guides/container?utm_source=chatgpt.com "Abseil Containers"
+[7]: https://docs.ros.org/en/melodic/api/abseil_cpp/html/classabsl_1_1InlinedVector.html?utm_source=chatgpt.com "abseil_cpp: absl::InlinedVector< T, N, A > Class Template Reference"
+[8]: https://clojure.org/reference/transients?utm_source=chatgpt.com "Clojure - Transient Data Structures"
+[9]: https://www.cs.purdue.edu/homes/rompf/papers/stucki-icfp15.pdf?utm_source=chatgpt.com "RRB Vector: A Practical General Purpose Immutable Sequence"
+[10]: https://infoscience.epfl.ch/record/169879/files/RMTrees.pdf?utm_source=chatgpt.com "RRB-Trees: Efﬁcient Immutable Vecto - Infoscience"

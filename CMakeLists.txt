@@ -398,6 +398,26 @@ if(ZIPPER_BUILD_TESTS)
             IS_BENCHMARK_BUILD=1
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
+        
+        # Sprint 1 update operations benchmarks (exact copy from test_sprint1_complete.cpp)
+        add_executable(bench_updates_production_patterns tests/performance/sprint1/bench_updates_production_patterns.cpp)
+        target_link_libraries(bench_updates_production_patterns PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(bench_updates_production_patterns PRIVATE cxx_std_17)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_updates_production_patterns PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_updates_production_patterns PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
     endif()  # ZIPPER_BUILD_BENCHMARKS
     
     # ========================================================================
