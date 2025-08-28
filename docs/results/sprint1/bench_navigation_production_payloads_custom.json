@@ -1,0 +1,146 @@
+{
+  "context": {
+    "date": "2025-08-28T15:33:13+10:00",
+    "host_name": "Zuhairs-MacBook-Pro.local",
+    "executable": "./build_bench/bench_navigation_production_payloads",
+    "num_cpus": 12,
+    "mhz_per_cpu": 24,
+    "cpu_scaling_enabled": false,
+    "caches": [
+      {
+        "type": "Data",
+        "level": 1,
+        "size": 65536,
+        "num_sharing": 0
+      },
+      {
+        "type": "Instruction",
+        "level": 1,
+        "size": 131072,
+        "num_sharing": 0
+      },
+      {
+        "type": "Unified",
+        "level": 2,
+        "size": 4194304,
+        "num_sharing": 1
+      }
+    ],
+    "load_avg": [5.15527,4.63916,4.49023],
+    "library_build_type": "release"
+  },
+  "benchmarks": [
+    {
+      "name": "BM_PayloadAPISmall",
+      "family_index": 0,
+      "per_family_instance_index": 0,
+      "run_name": "BM_PayloadAPISmall",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 35381,
+      "real_time": 1.8674993861694813e+04,
+      "cpu_time": 1.8629773042028202e+04,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_PayloadAPIMedium",
+      "family_index": 1,
+      "per_family_instance_index": 0,
+      "run_name": "BM_PayloadAPIMedium",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 42354,
+      "real_time": 1.6409074910941676e+04,
+      "cpu_time": 1.6377933607215389e+04,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_PayloadASTFunction",
+      "family_index": 2,
+      "per_family_instance_index": 0,
+      "run_name": "BM_PayloadASTFunction",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 19617,
+      "real_time": 3.5359995976024344e+04,
+      "cpu_time": 3.5295814854462980e+04,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_PayloadTokenTree",
+      "family_index": 3,
+      "per_family_instance_index": 0,
+      "run_name": "BM_PayloadTokenTree",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 16340,
+      "real_time": 4.2830898102733103e+04,
+      "cpu_time": 4.2758873929008536e+04,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_PayloadDOMPage",
+      "family_index": 4,
+      "per_family_instance_index": 0,
+      "run_name": "BM_PayloadDOMPage",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 28921,
+      "real_time": 2.4088055967995046e+04,
+      "cpu_time": 2.4045468690570840e+04,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_SkipPatternEveryNth",
+      "family_index": 5,
+      "per_family_instance_index": 0,
+      "run_name": "BM_SkipPatternEveryNth",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 459556,
+      "real_time": 1.6481804343548729e+03,
+      "cpu_time": 1.5470258249266678e+03,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    },
+    {
+      "name": "BM_CacheLocalityRepeatedAccess",
+      "family_index": 6,
+      "per_family_instance_index": 0,
+      "run_name": "BM_CacheLocalityRepeatedAccess",
+      "run_type": "iteration",
+      "repetitions": 1,
+      "repetition_index": 0,
+      "threads": 1,
+      "iterations": 83796,
+      "real_time": 8.3916878490527615e+03,
+      "cpu_time": 8.3771898419972222e+03,
+      "time_unit": "ns",
+      "allocations": 0.0000000000000000e+00,
+      "items_per_second": 0.0000000000000000e+00
+    }
+  ]
+}

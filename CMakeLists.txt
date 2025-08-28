@@ -124,6 +124,17 @@ if(ZIPPER_BUILD_BENCHMARKS)
     set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
     set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(benchmark)
+    
+    # Temporary: Add Abseil for navigation stress testing
+    FetchContent_Declare(
+        absl
+        GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
+        GIT_TAG 20240116.2  # LTS release
+    )
+    set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
+    set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(absl)
 endif()
 
 # ============================================================================
@@ -327,11 +338,12 @@ if(ZIPPER_BUILD_TESTS)
     if(ZIPPER_BUILD_BENCHMARKS)
         # Sprint 1 navigation benchmarks - PROTECTED FROM SANITIZERS
         add_executable(bench_navigation tests/performance/sprint1/bench_navigation.cpp)
-    target_link_libraries(bench_navigation PRIVATE 
-        immer-zipper
-        benchmark::benchmark
-    )
-    target_compile_features(bench_navigation PRIVATE cxx_std_17)
+        target_link_libraries(bench_navigation PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+            absl::inlined_vector  # Temporarily using Abseil version
+        )
+        target_compile_features(bench_navigation PRIVATE cxx_std_17)
     
     # SAFETY: Mark as benchmark to prevent sanitizer contamination
     set_target_properties(bench_navigation PROPERTIES
@@ -341,6 +353,47 @@ if(ZIPPER_BUILD_TESTS)
     
         # Add compile-time protection
         target_compile_definitions(bench_navigation PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 1 production payload benchmarks - PROTECTED FROM SANITIZERS
+        add_executable(bench_navigation_production_payloads tests/performance/sprint1/bench_navigation_production_payloads.cpp)
+        target_link_libraries(bench_navigation_production_payloads PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(bench_navigation_production_payloads PRIVATE cxx_std_17)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_navigation_production_payloads PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_navigation_production_payloads PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 1 production payload benchmarks with ABSEIL
+        add_executable(bench_navigation_production_payloads_abseil tests/performance/sprint1/bench_navigation_production_payloads_abseil.cpp)
+        target_link_libraries(bench_navigation_production_payloads_abseil PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+            absl::inlined_vector
+        )
+        target_compile_features(bench_navigation_production_payloads_abseil PRIVATE cxx_std_17)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_navigation_production_payloads_abseil PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_navigation_production_payloads_abseil PRIVATE
             IS_BENCHMARK_BUILD=1
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
