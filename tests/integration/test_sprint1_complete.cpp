@@ -747,5 +747,6 @@ int main(int argc, char** argv) {
     }
     
     // Run benchmarks
-    return ::benchmark::RunSpecifiedBenchmarks();
+    ::benchmark::RunSpecifiedBenchmarks();
+    return 0;
 }

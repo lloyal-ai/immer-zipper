@@ -114,6 +114,17 @@ if(ZIPPER_BUILD_TESTS)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
+# Abseil is now required for InlinedVector in the main library
+FetchContent_Declare(
+    absl
+    GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
+    GIT_TAG 20240116.2  # LTS release
+)
+set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
+set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(absl)
+
 # Optional: Google Benchmark for performance testing
 if(ZIPPER_BUILD_BENCHMARKS)
     FetchContent_Declare(
@@ -124,17 +135,6 @@ if(ZIPPER_BUILD_BENCHMARKS)
     set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
     set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(benchmark)
-    
-    # Temporary: Add Abseil for navigation stress testing
-    FetchContent_Declare(
-        absl
-        GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-        GIT_TAG 20240116.2  # LTS release
-    )
-    set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
-    set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
-    set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(absl)
 endif()
 
 # ============================================================================
@@ -224,6 +224,7 @@ target_include_directories(immer-zipper INTERFACE
 # Link ALL dependencies (no longer conditional!)
 target_link_libraries(immer-zipper INTERFACE 
     immer
+    $<BUILD_INTERFACE:absl::inlined_vector>
     $<BUILD_INTERFACE:cereal>
 )
 
