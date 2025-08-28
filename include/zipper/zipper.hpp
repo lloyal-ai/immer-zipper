@@ -20,6 +20,7 @@
 #include <string>
 #include <chrono>
 #include <array>
+#include <absl/container/inlined_vector.h>
 
 #include "core/inlined_vector.hpp"
 #include "core/breadcrumb.hpp"
@@ -58,7 +59,7 @@ public:
     using node_type = Node;
     using handle = immer::box<Node, HotPathMP>;
     using children_type = immer::flex_vector<handle, HotPathMP>;  // O(log n) insert/erase
-    using Path = zipper::InlinedVector<Breadcrumb<handle>, 64>;  // Zero-alloc ≤64 depth
+    using Path = absl::InlinedVector<Breadcrumb<handle>, 64>;  // Using Abseil InlinedVector
     
     // Constructor
     explicit Zipper(handle root) 
@@ -211,8 +212,8 @@ private:
     struct Snapshot {
         uint64_t id;
         handle root;
-        zipper::InlinedVector<size_t, 64> focus_path;  // Indices from root
-        
+        absl::InlinedVector<size_t, 64> focus_path;  // Indices from root
+
         // Differential storage
         struct Delta {
             enum Op { NodeChanged, ChildInserted, ChildRemoved } op;
