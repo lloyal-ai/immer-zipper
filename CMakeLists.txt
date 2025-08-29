@@ -522,9 +522,21 @@ if(ZIPPER_BUILD_TESTS)
     enable_testing()
     include(CTest)
     
+    # Structural Sharing Validation (validate current commit architecture)
+    add_executable(test_structural_sharing_validation tests/correctness/sharing/test_structural_sharing_validation.cpp)
+    target_link_libraries(test_structural_sharing_validation PRIVATE 
+        immer-zipper
+    )
+    target_compile_features(test_structural_sharing_validation PRIVATE cxx_std_20)
+    add_test(NAME structural_sharing_validation COMMAND test_structural_sharing_validation)
+    set_tests_properties(structural_sharing_validation PROPERTIES LABELS "correctness;sharing")
+    
+    # Apply sanitizers to correctness tests (performance is not critical)
+    apply_sanitizers_safe(test_structural_sharing_validation)
+    
     # v2 tests will be added in subsequent sprints
     # Sprint 1: Navigation tests
-    # Sprint 2: Overlay tests
+    # Sprint 2: Overlay tests  
     # Sprint 3: Branching tests
     # Sprint 4: Snapshot tests
     # Sprint 5: Persistence tests
