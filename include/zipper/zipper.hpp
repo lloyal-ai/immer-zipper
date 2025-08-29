@@ -20,12 +20,59 @@
 #include <string>
 #include <chrono>
 #include <array>
+#include <algorithm>
+#include <iostream>
+#include <unordered_set>
+#include <vector>
+#include <cassert>
 #include <absl/container/inlined_vector.h>
 
 #include "core/inlined_vector.hpp"
 #include "core/breadcrumb.hpp"
 
 namespace imz {
+
+// Tunable constants (from plan section 9.1)
+static constexpr size_t INLINE_DEPTH = 64;  // Adjust based on p95 depth
+
+// Focus preservation types (Production v1.0)
+enum class FocusPolicy { Nearest, Parent };
+
+struct RemapResult { 
+    std::optional<size_t> new_index;  // nullopt = Removed
+    FocusPolicy policy_used; 
+};
+
+struct CommitOptions {
+    FocusPolicy policy = FocusPolicy::Nearest;
+    bool preserve_focus = true;
+};
+
+struct CommitTelemetry {
+    // Core scaling metrics
+    uint32_t depth_d = 0, k_parent_edits = 0, f_local = 0;
+    uint32_t parent_children_before = 0, parent_children_after = 0;
+    
+    // Implementation validation
+    bool edit_normalized = false, used_transient = false;
+    uint32_t focus_old_idx = 0, focus_new_idx = 0;
+    FocusPolicy focus_policy = FocusPolicy::Nearest;
+    bool focus_preserved = true;  // Missing field from plan
+    
+    // Performance monitoring  
+    double t_commit_us = 0.0, t_path_rebuild_us = 0.0;
+    bool path_spilled = false, guard_clamped = false;
+    
+    // Versioning
+    uint64_t root_epoch = 0;
+};
+
+class FocusPromoteToParent : public std::runtime_error {
+public:
+    FocusPromoteToParent() : std::runtime_error("Focus removed, promoted to parent") {}
+};
+
+// Forward declaration for internal working types (defined inside Zipper class)
 
 // Memory policies - Sprint 0 measured 90ns vs 180ns (2x overhead)
 // HotPath: Single-threaded internal operations
@@ -166,8 +213,11 @@ public:
         return *this;
     }
     
-    // Sprint 1: Commit implementation
-    Zipper& commit();
+    // Focus preservation commit (Production v1.0)
+    Zipper& commit(const CommitOptions& opts = {});
+    
+    // Telemetry accessor
+    const CommitTelemetry& last_commit_telemetry() const { return last_telemetry_; }
     
     // Accessors
     const Node& focus() const { return focus_.get(); }
@@ -234,34 +284,172 @@ private:
     // Timeline position for time-travel
     size_t timeline_position_;
     
-    // Sprint 1: Helper methods for commit
+    // Focus preservation state
+    CommitTelemetry last_telemetry_;
+    mutable uint64_t root_epoch_counter_ = 0;
+    
+    // Internal working types for focus preservation
+    struct EditBuckets {
+        std::vector<typename TransientOverlay::Edit> removes;   // sorted desc by index
+        std::vector<typename TransientOverlay::Edit> replaces;  // stable insertion order
+        std::vector<typename TransientOverlay::Edit> inserts;   // stable insertion order  
+        std::vector<typename TransientOverlay::Edit> appends;   // as-is
+    };
+    
+    // Focus preservation helper methods
+    EditBuckets bucketize_edits(const std::vector<typename TransientOverlay::Edit>& edits) const;
+    RemapResult compute_remap(size_t i0, const EditBuckets& buckets, FocusPolicy policy) const;
+    size_t resolve_policy_index(const RemapResult& rr, size_t size_prime, size_t i0, FocusPolicy policy) const;
+    std::pair<Path, handle> rebuild_path_to_focus(handle new_root, const Path& old_path, 
+                                                 std::optional<size_t> override_last = std::nullopt) const;
+    children_type apply_bucketized_edits(children_type kids, const EditBuckets& buckets) const;
+    
+    // Validation helpers (debug only)
+    #ifndef NDEBUG
+    void validate_overlay_invariants() const;
+    void validate_post_commit_invariants(const CommitTelemetry& telemetry) const;
+    #endif
+    
+    // Legacy Sprint 1 helpers (will be replaced)
     using EditLog = immer::flex_vector<typename TransientOverlay::Edit, HotPathMP>;
     static children_type apply_edits(children_type kids, const EditLog& edits);
     handle rebuild_ancestors(handle new_focus) const;
 };
 
-// Sprint 1: Commit implementation
+// Focus preservation commit implementation (Production v1.0)
 template<typename Node>
-Zipper<Node>& Zipper<Node>::commit() {
-    if (!overlay_) return *this;  // Nothing to commit
+Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
+    auto start_time = std::chrono::high_resolution_clock::now();
+    CommitTelemetry telemetry = {};
     
-    // Step 1: Compute new focus node using box::update()
-    auto base = focus_;
-    auto new_focus = base.update([&](const Node& f) {
+    // Fast path: no overlay
+    if (!overlay_) {
+        telemetry.t_commit_us = 0.0;
+        last_telemetry_ = telemetry;
+        return *this;
+    }
+    
+    // Fast path: focus-only modification (no child edits)
+    if (overlay_->child_edits.empty()) {
+        if (overlay_->modified_focus) {
+            focus_ = focus_.update([&](const Node& f) {
+                return *overlay_->modified_focus;
+            });
+        }
+        overlay_.reset();
+        
+        auto end_time = std::chrono::high_resolution_clock::now();
+        telemetry.t_commit_us = std::chrono::duration<double, std::micro>(
+            end_time - start_time).count();
+        last_telemetry_ = telemetry;
+        return *this;
+    }
+    
+    // Pre-conditions (DEBUG only)
+    #ifndef NDEBUG
+    validate_overlay_invariants();
+    #endif
+    
+    // Capture telemetry baseline
+    telemetry.depth_d = static_cast<uint32_t>(path_.size());
+    telemetry.k_parent_edits = static_cast<uint32_t>(overlay_->child_edits.size());
+    telemetry.focus_old_idx = path_.empty() ? 0 : static_cast<uint32_t>(path_.back().index);
+    telemetry.parent_children_before = static_cast<uint32_t>(focus_.get().children.size());
+    telemetry.root_epoch = ++root_epoch_counter_;
+    
+    // Step 1: Normalize edits (O(k))  
+    // Convert flex_vector to std::vector for processing
+    std::vector<typename TransientOverlay::Edit> edits_vec;
+    edits_vec.reserve(overlay_->child_edits.size());
+    for (const auto& edit : overlay_->child_edits) {
+        edits_vec.push_back(edit);
+    }
+    auto buckets = bucketize_edits(edits_vec);
+    telemetry.edit_normalized = true;
+    
+    // Step 2: Compute remap (O(k))
+    size_t original_focus_idx = path_.empty() ? 0 : path_.back().index;
+    auto remap = compute_remap(original_focus_idx, buckets, opts.policy);
+    
+    // Step 3: Apply edits to focused parent (O(k·log f))
+    auto new_kids = apply_bucketized_edits(focus_.get().children, buckets);
+    telemetry.parent_children_after = static_cast<uint32_t>(new_kids.size());
+    telemetry.f_local = telemetry.parent_children_after;
+    
+    auto new_focus_parent = focus_.update([&](const Node& f) {
         Node nf = overlay_->modified_focus ? *overlay_->modified_focus : f;
-        nf.children = apply_edits(nf.children, overlay_->child_edits);
+        nf.children = std::move(new_kids);
         return nf;
     });
     
-    // Step 2: Rebuild spine to root (only spine nodes copied)
-    auto new_root = rebuild_ancestors(new_focus);
+    // Step 4: Rebuild ancestor spine (O(d·log f))
+    auto new_root = rebuild_ancestors(new_focus_parent);
     
-    // Step 3: Update state atomically
-    root_ = new_root;
-    focus_ = new_focus;
-    path_.clear();  // Focus moves to root after commit (Sprint 1 simplification)
+    // Step 5: Resolve policy and rebuild path (O(d))
+    auto path_rebuild_start = std::chrono::high_resolution_clock::now();
+    
+    #ifndef NDEBUG
+    // Node-focus invariant: last breadcrumb index selects focus_ within its parent
+    if (!path_.empty()) {
+        const auto& parent = path_.back().parent;
+        assert(path_.back().index < parent.get().children.size() && 
+               "Last breadcrumb must select focus_ within parent before rebuild");
+    }
+    #endif
+    
+    try {
+        // NODE-FOCUS SEMANTICS (v1.0):
+        // - focus_ is the node whose children we edited  
+        // - path_.back().index selects focus_ within its parent
+        // - Overlay edits apply to focus_.children, not parent.children
+        // - Therefore: breadcrumb indices remain unchanged after commit
+        auto [new_path, new_focus] = rebuild_path_to_focus(new_root, path_, /*override_last=*/std::nullopt);
+        
+        // Keep remap logic for future child-focus mode, but don't apply it for node-focus
+        [[maybe_unused]] size_t target_idx = resolve_policy_index(remap, 
+            new_focus_parent.get().children.size(), 
+            original_focus_idx, opts.policy);
+        
+        // Check for path spill
+        telemetry.path_spilled = (new_path.capacity() > INLINE_DEPTH);
+        
+        // Update state atomically
+        root_ = new_root;
+        path_ = std::move(new_path);
+        focus_ = new_focus;
+        
+        // For node-focus v1.0: focus stays on same node, same breadcrumb index
+        telemetry.focus_new_idx = static_cast<uint32_t>(path_.empty() ? 0 : path_.back().index);
+        telemetry.focus_policy = opts.policy;  
+        telemetry.focus_preserved = true;  // Always true for node-focus mode
+        
+    } catch (const FocusPromoteToParent&) {
+        // Promote to parent: clear path, focus becomes old parent
+        root_ = new_root;
+        path_.clear();
+        focus_ = new_focus_parent;
+        
+        telemetry.focus_new_idx = 0;  // Now at parent
+        telemetry.focus_policy = FocusPolicy::Parent;
+        telemetry.focus_preserved = false;  // Promoted to parent
+    }
+    
+    auto path_rebuild_end = std::chrono::high_resolution_clock::now();
+    telemetry.t_path_rebuild_us = std::chrono::duration<double, std::micro>(
+        path_rebuild_end - path_rebuild_start).count();
+    
     overlay_.reset();
     
+    auto end_time = std::chrono::high_resolution_clock::now();
+    telemetry.t_commit_us = std::chrono::duration<double, std::micro>(
+        end_time - start_time).count();
+    
+    // Post-conditions (DEBUG only)
+    #ifndef NDEBUG
+    validate_post_commit_invariants(telemetry);
+    #endif
+    
+    last_telemetry_ = telemetry;
     return *this;
 }
 
@@ -292,9 +480,18 @@ template<typename Node>
 auto Zipper<Node>::rebuild_ancestors(handle new_focus) const -> handle {
     auto cur = new_focus;
     
-    // Walk path from leaf to root (reverse iteration)
-    for (std::size_t d = path_.size(); d-- > 0; ) {
+    // Walk path from leaf to root (safe reverse iteration)
+    const size_t path_size = path_.size();
+    if (path_size == 0) return cur;  // No ancestors to rebuild
+    
+    for (size_t i = 0; i < path_size; ++i) {
+        size_t d = path_size - 1 - i;  // Reverse index safely
         const auto& crumb = path_[d];
+        
+        #ifndef NDEBUG
+        // Debug guardrail as suggested
+        assert(d < path_size && "Path index out of bounds");
+        #endif
         
         // Rebuild parent using box::update() for immutable transformation
         auto rebuilt_parent = crumb.parent.update([&](const Node& p) {
@@ -310,5 +507,228 @@ auto Zipper<Node>::rebuild_ancestors(handle new_focus) const -> handle {
     
     return cur;  // New root with only spine rebuilt
 }
+
+// Focus preservation core algorithms (Production v1.0)
+
+// Stable O(k) edit normalization with bucketing
+template<typename Node>
+auto Zipper<Node>::bucketize_edits(const std::vector<typename TransientOverlay::Edit>& edits) const -> EditBuckets {
+    EditBuckets buckets;
+    
+    // Pre-allocate to avoid reallocations during bucketing
+    buckets.removes.reserve(edits.size());
+    buckets.replaces.reserve(edits.size());
+    buckets.inserts.reserve(edits.size());
+    buckets.appends.reserve(edits.size());
+    
+    // Bucket by operation type (preserves insertion order within buckets)
+    for (const auto& e : edits) {
+        switch (e.op) {
+            case TransientOverlay::Edit::Remove:  
+                buckets.removes.push_back(e);  
+                break;
+            case TransientOverlay::Edit::Replace: 
+                buckets.replaces.push_back(e); 
+                break;
+            case TransientOverlay::Edit::Insert:  
+                buckets.inserts.push_back(e);  
+                break;
+            case TransientOverlay::Edit::Append:  
+                buckets.appends.push_back(e);  
+                break;
+        }
+    }
+    
+    // ONLY sort removes descending to prevent index drift
+    std::sort(buckets.removes.begin(), buckets.removes.end(),
+              [](const auto& a, const auto& b) { return a.index > b.index; });
+    
+    return buckets;
+}
+
+// Closed-form O(k) remap computation
+template<typename Node>
+RemapResult Zipper<Node>::compute_remap(size_t i0, const EditBuckets& buckets, FocusPolicy policy) const {
+    int64_t delta = 0; 
+    size_t at_i0 = 0; 
+    bool removed = false;
+    
+    // Process removes: shift left if before i0, mark removed if at i0
+    for (const auto& e : buckets.removes) { 
+        if (e.index < i0) --delta; 
+        if (e.index == i0) removed = true; 
+    }
+    
+    // Process inserts: shift right if before i0, count those at i0
+    // Insert(j) semantics: insert BEFORE position j
+    for (const auto& e : buckets.inserts) { 
+        if (e.index < i0) ++delta; 
+        else if (e.index == i0) ++at_i0; 
+    }
+    
+    // Replaces and appends don't shift indices
+    
+    if (removed) {
+        return {std::nullopt, policy};  // Policy resolution deferred
+    }
+    
+    // Compute new index in int64_t for safe arithmetic, then range-check
+    int64_t i1_raw = static_cast<int64_t>(i0) + delta + at_i0;
+    size_t i1 = static_cast<size_t>(std::max(int64_t{0}, i1_raw));
+    return {i1, policy};
+}
+
+// One-pass policy resolution
+template<typename Node>
+size_t Zipper<Node>::resolve_policy_index(const RemapResult& rr, size_t size_prime,
+                                          size_t i0, FocusPolicy policy) const {
+    // If not removed, use computed index with defensive clamping
+    if (rr.new_index) {
+        size_t idx = *rr.new_index;
+        if (idx >= size_prime) {
+            // Defensive clamp - should not happen with correct math
+            const_cast<CommitTelemetry&>(last_telemetry_).guard_clamped = true;
+            idx = size_prime > 0 ? size_prime - 1 : 0;
+        }
+        return idx;
+    }
+    
+    // Handle removed focus based on policy
+    if (policy == FocusPolicy::Nearest) {
+        if (i0 < size_prime) return i0;              // right neighbor exists
+        if (size_prime > 0) return size_prime - 1;   // fallback to left
+        throw FocusPromoteToParent{};                // empty parent → promote
+    } else {
+        throw FocusPromoteToParent{};                // Parent policy
+    }
+}
+
+// Zero-allocation path rebuild - single O(d) walk
+template<typename Node>
+std::pair<typename Zipper<Node>::Path, typename Zipper<Node>::handle> 
+Zipper<Node>::rebuild_path_to_focus(handle new_root, const Path& old_path, 
+                                   std::optional<size_t> override_last) const {
+    const size_t d = old_path.size();
+    Path new_path; 
+    new_path.resize(d);  // Pre-size to avoid allocations
+    
+    handle h = new_root;
+    for (size_t lvl = 0; lvl < d; ++lvl) {
+        // ✅ Keep original path; only override if explicitly requested (future child-focus mode)
+        size_t idx = old_path[lvl].index;
+        if (override_last && lvl == d - 1) {
+            idx = *override_last;  // Only for explicit child-focus mode
+        }
+        
+        #ifndef NDEBUG
+        // Debug guardrail: ensure index is valid
+        if (idx >= h.get().children.size()) {
+            std::cerr << "DEBUG: Path rebuild index error:" << std::endl;
+            std::cerr << "  lvl=" << lvl << ", d=" << d << ", idx=" << idx << std::endl;
+            std::cerr << "  children.size()=" << h.get().children.size() << std::endl;
+            std::cerr << "  override_last=" << (override_last ? std::to_string(*override_last) : "nullopt") << std::endl;
+            assert(false && "Child index out of bounds during path rebuild");
+        }
+        #endif
+        
+        new_path[lvl] = {h, idx};
+        h = h.get().children[idx];  // O(1) child access
+    }
+    
+    return {std::move(new_path), h};
+}
+
+// Apply bucketed edits to children vector
+template<typename Node>
+auto Zipper<Node>::apply_bucketized_edits(children_type kids, const EditBuckets& buckets) const -> children_type {
+    // Apply in deterministic order: removes → replaces → inserts → appends
+    
+    // Removes (already sorted descending)
+    for (const auto& e : buckets.removes) {
+        kids = kids.erase(e.index);
+    }
+    
+    // Replaces (stable order)
+    for (const auto& e : buckets.replaces) {
+        kids = kids.set(e.index, e.value);
+    }
+    
+    // Inserts (stable order) - Insert(j) means before j
+    for (const auto& e : buckets.inserts) {
+        kids = kids.insert(e.index, e.value);
+    }
+    
+    // Appends
+    for (const auto& e : buckets.appends) {
+        kids = kids.push_back(e.value);
+    }
+    
+    return kids;
+}
+
+// Debug validation helpers
+#ifndef NDEBUG
+template<typename Node>
+void Zipper<Node>::validate_overlay_invariants() const {
+    if (!overlay_) return;
+    
+    // Check for conflicting operations
+    std::unordered_set<size_t> removed_indices;
+    std::unordered_set<size_t> replaced_indices;
+    
+    for (const auto& edit : overlay_->child_edits) {
+        switch (edit.op) {
+            case TransientOverlay::Edit::Remove:
+                assert(removed_indices.find(edit.index) == removed_indices.end() && 
+                       "Duplicate Remove operation");
+                removed_indices.insert(edit.index);
+                break;
+            case TransientOverlay::Edit::Replace:
+                assert(replaced_indices.find(edit.index) == replaced_indices.end() && 
+                       "Duplicate Replace operation");
+                replaced_indices.insert(edit.index);
+                break;
+            default:
+                break;
+        }
+    }
+    
+    // No {Remove(i), Replace(i)} conflicts
+    for (size_t idx : removed_indices) {
+        assert(replaced_indices.find(idx) == replaced_indices.end() && 
+               "Conflicting Remove and Replace operations at same index");
+    }
+    
+    // All indices valid at record time (except appends)
+    size_t parent_size = focus_.get().children.size();
+    for (const auto& edit : overlay_->child_edits) {
+        if (edit.op != TransientOverlay::Edit::Append) {
+            assert(edit.index < parent_size && "Index out of bounds at record time");
+        }
+    }
+}
+
+template<typename Node>
+void Zipper<Node>::validate_post_commit_invariants(const CommitTelemetry& telemetry) const {
+    // Path invariant: replay indices should land on focus
+    if (!path_.empty()) {
+        handle h = root_;
+        for (const auto& crumb : path_) {
+            assert(crumb.index < h.get().children.size() && "Invalid breadcrumb index");
+            h = h.get().children[crumb.index];
+        }
+        // Note: Can't easily compare handles without equality operator
+    }
+    
+    // Log unexpected conditions (only in debug builds)
+    if (telemetry.guard_clamped) {
+        std::cerr << "WARNING: Focus index required clamping - possible bug in remap calculation\n";
+    }
+    
+    if (telemetry.path_spilled) {
+        std::cerr << "INFO: Path exceeded inline capacity at depth " << telemetry.depth_d << "\n";
+    }
+}
+#endif
 
 } // namespace imz

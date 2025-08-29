@@ -20,6 +20,9 @@ struct Breadcrumb {
     Handle parent;      // Parent node reference
     size_t index;       // Index in parent's children
     
+    // Default constructor for container compatibility
+    Breadcrumb() : parent{}, index(0) {}
+    
     Breadcrumb(Handle p, size_t i) 
         : parent(std::move(p))
         , index(i) {}

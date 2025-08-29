@@ -418,6 +418,26 @@ if(ZIPPER_BUILD_TESTS)
             IS_BENCHMARK_BUILD=1
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
+        
+        # Focus Preservation Benchmark
+        add_executable(bench_focus_preservation_overhead tests/performance/focus_preservation/bench_focus_preservation_overhead.cpp)
+        target_link_libraries(bench_focus_preservation_overhead PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(bench_focus_preservation_overhead PRIVATE cxx_std_17)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_focus_preservation_overhead PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_focus_preservation_overhead PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
     endif()  # ZIPPER_BUILD_BENCHMARKS
     
     # ========================================================================
