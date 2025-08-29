@@ -12,6 +12,7 @@
 #include <immer/box.hpp>
 #include <immer/vector.hpp>
 #include <immer/flex_vector.hpp>
+#include <immer/flex_vector_transient.hpp>
 #include <immer/map.hpp>
 #include <immer/heap/malloc_heap.hpp>
 #include <immer/heap/heap_policy.hpp>
@@ -43,6 +44,9 @@ struct RemapResult {
     FocusPolicy policy_used; 
 };
 
+// Apply mode for bulk edit optimization
+enum class ApplyMode : uint8_t { PerOp = 0, BulkTransient = 1 };
+
 struct CommitOptions {
     FocusPolicy policy = FocusPolicy::Nearest;
     bool preserve_focus = true;
@@ -61,6 +65,8 @@ struct CommitTelemetry {
     
     // Performance monitoring  
     double t_commit_us = 0.0, t_path_rebuild_us = 0.0;
+    double t_apply_parent_us = 0.0;  // Parent children vector apply phase timing
+    ApplyMode apply_mode = ApplyMode::PerOp;  // Which apply path was used
     bool path_spilled = false, guard_clamped = false;
     
     // Versioning
@@ -197,12 +203,18 @@ public:
     
     Zipper& insert_child(size_t idx, handle h) {
         begin_overlay();
+        #ifndef NDEBUG
+        assert(idx <= focus_.get().children.size() && "Insert index must be <= size (end insert allowed)");
+        #endif
         overlay_->child_edits = overlay_->child_edits.push_back({TransientOverlay::Edit::Insert, idx, h});
         return *this;
     }
     
     Zipper& remove_child(size_t idx) {
         begin_overlay();
+        #ifndef NDEBUG
+        assert(idx < focus_.get().children.size() && "Remove index must be < size (must reference existing element)");
+        #endif
         overlay_->child_edits = overlay_->child_edits.push_back({TransientOverlay::Edit::Remove, idx, handle{}});
         return *this;
     }
@@ -288,6 +300,10 @@ private:
     CommitTelemetry last_telemetry_;
     mutable uint64_t root_epoch_counter_ = 0;
     
+    // Telemetry tracking for bulk edit optimization
+    mutable double last_apply_time_ = 0.0;
+    mutable ApplyMode last_apply_mode_ = ApplyMode::PerOp;
+    
     // Internal working types for focus preservation
     struct EditBuckets {
         std::vector<typename TransientOverlay::Edit> removes;   // sorted desc by index
@@ -352,7 +368,6 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
     
     // Capture telemetry baseline
     telemetry.depth_d = static_cast<uint32_t>(path_.size());
-    telemetry.k_parent_edits = static_cast<uint32_t>(overlay_->child_edits.size());
     telemetry.focus_old_idx = path_.empty() ? 0 : static_cast<uint32_t>(path_.back().index);
     telemetry.parent_children_before = static_cast<uint32_t>(focus_.get().children.size());
     telemetry.root_epoch = ++root_epoch_counter_;
@@ -367,6 +382,12 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
     auto buckets = bucketize_edits(edits_vec);
     telemetry.edit_normalized = true;
     
+    // Set k_parent_edits after bucketization to include all processed edits
+    telemetry.k_parent_edits = static_cast<uint32_t>(
+        buckets.removes.size() + buckets.replaces.size() + 
+        buckets.inserts.size() + buckets.appends.size()
+    );
+    
     // Step 2: Compute remap (O(k))
     size_t original_focus_idx = path_.empty() ? 0 : path_.back().index;
     auto remap = compute_remap(original_focus_idx, buckets, opts.policy);
@@ -375,6 +396,10 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
     auto new_kids = apply_bucketized_edits(focus_.get().children, buckets);
     telemetry.parent_children_after = static_cast<uint32_t>(new_kids.size());
     telemetry.f_local = telemetry.parent_children_after;
+    
+    // Transfer bulk edit telemetry from apply phase
+    telemetry.t_apply_parent_us = last_apply_time_;
+    telemetry.apply_mode = last_apply_mode_;
     
     auto new_focus_parent = focus_.update([&](const Node& f) {
         Node nf = overlay_->modified_focus ? *overlay_->modified_focus : f;
@@ -638,32 +663,109 @@ Zipper<Node>::rebuild_path_to_focus(handle new_root, const Path& old_path,
     return {std::move(new_path), h};
 }
 
+// Bulk edit detection heuristic
+inline bool should_use_bulk(size_t k, size_t f_local) {
+    return (k >= 32) || (k * 8 >= f_local); // k ≥ 32 OR k ≥ 0.125·f
+}
+
+// Bulk edit function using immer transients (canonical pattern)
+template<typename Children, typename EditBuckets>
+Children apply_bucketized_edits_bulk(const Children& kids, const EditBuckets& b) {
+    using value_type = typename Children::value_type;
+    const size_t n = kids.size();
+
+    // Mark removals
+    std::vector<uint8_t> removed(n, 0);
+    for (const auto& e : b.removes) {
+        // builder invariants guarantee e.index < n
+        removed[e.index] = 1;
+    }
+
+    // Map replaces by original index (conflicts already prevented)
+    std::vector<uint8_t> has_rep(n, 0);
+    std::vector<value_type> rep; 
+    rep.resize(n);
+    for (const auto& e : b.replaces) {
+        has_rep[e.index] = 1;
+        rep[e.index] = e.value;
+    }
+
+    // Inserts are already in stable ascending order by index (normalization)
+    const auto& ins = b.inserts;
+    size_t ins_i = 0;
+
+    // Transient builder (canonical immer pattern)
+    auto tr = Children{}.transient();
+    // Optional: reserve approximate final size if your transient supports it:
+    // tr.reserve(n - b.removes.size() + ins.size() + b.appends.size());
+
+    // Stream: for each original slot i
+    for (size_t i = 0; i < n; ++i) {
+        // Inject all inserts "before i"
+        while (ins_i < ins.size() && ins[ins_i].index == i) {
+            tr.push_back(ins[ins_i].value);
+            ++ins_i;
+        }
+
+        // Skip removed; otherwise emit replacement or original
+        if (!removed[i]) {
+            if (has_rep[i]) {
+                tr.push_back(rep[i]);
+            } else {
+                tr.push_back(kids[i]);
+            }
+        }
+    }
+
+    // Any inserts at position == n (end)
+    while (ins_i < ins.size()) {
+        // must all have index == n by normalization/sanity
+        tr.push_back(ins[ins_i].value);
+        ++ins_i;
+    }
+
+    // Appends (semantically identical to insert at size' after removes/replaces/inserts)
+    for (const auto& e : b.appends) {
+        tr.push_back(e.value);
+    }
+
+    return tr.persistent(); // O(1) flip back to immutable
+}
+
 // Apply bucketed edits to children vector
 template<typename Node>
 auto Zipper<Node>::apply_bucketized_edits(children_type kids, const EditBuckets& buckets) const -> children_type {
-    // Apply in deterministic order: removes → replaces → inserts → appends
-    
-    // Removes (already sorted descending)
-    for (const auto& e : buckets.removes) {
-        kids = kids.erase(e.index);
+    const size_t f_local = kids.size();
+    const size_t k = buckets.removes.size() + buckets.replaces.size()
+                   + buckets.inserts.size() + buckets.appends.size();
+
+    const bool bulk = should_use_bulk(k, f_local);
+
+    // Start phase timer
+    const auto t0 = std::chrono::high_resolution_clock::now();
+
+    children_type out;
+    if (bulk) {
+        out = apply_bucketized_edits_bulk(kids, buckets);
+        // Update telemetry in commit() - we need access to last_telemetry_
+    } else {
+        // Existing per-op bucketed path: removes(desc) → replaces(stable) → inserts(stable) → appends
+        out = kids;
+        for (const auto& e : buckets.removes)  out = out.erase(e.index);
+        for (const auto& e : buckets.replaces) out = out.set(e.index, e.value);
+        for (const auto& e : buckets.inserts)  out = out.insert(e.index, e.value);
+        for (const auto& e : buckets.appends)  out = out.push_back(e.value);
+        // Update telemetry in commit() - we need access to last_telemetry_
     }
-    
-    // Replaces (stable order)
-    for (const auto& e : buckets.replaces) {
-        kids = kids.set(e.index, e.value);
-    }
-    
-    // Inserts (stable order) - Insert(j) means before j
-    for (const auto& e : buckets.inserts) {
-        kids = kids.insert(e.index, e.value);
-    }
-    
-    // Appends
-    for (const auto& e : buckets.appends) {
-        kids = kids.push_back(e.value);
-    }
-    
-    return kids;
+
+    // End phase timer (store in a member for commit() to read)
+    const auto t1 = std::chrono::high_resolution_clock::now();
+    const_cast<Zipper<Node>*>(this)->last_apply_time_ = 
+        std::chrono::duration<double, std::micro>(t1 - t0).count();
+    const_cast<Zipper<Node>*>(this)->last_apply_mode_ = 
+        bulk ? ApplyMode::BulkTransient : ApplyMode::PerOp;
+
+    return out;
 }
 
 // Debug validation helpers
@@ -699,11 +801,20 @@ void Zipper<Node>::validate_overlay_invariants() const {
                "Conflicting Remove and Replace operations at same index");
     }
     
-    // All indices valid at record time (except appends)
+    // Operation-specific index validation aligned with documented semantics
     size_t parent_size = focus_.get().children.size();
     for (const auto& edit : overlay_->child_edits) {
-        if (edit.op != TransientOverlay::Edit::Append) {
-            assert(edit.index < parent_size && "Index out of bounds at record time");
+        switch (edit.op) {
+            case TransientOverlay::Edit::Insert:
+                assert(edit.index <= parent_size && "Insert allows index <= size (end insert)");
+                break;
+            case TransientOverlay::Edit::Remove:
+            case TransientOverlay::Edit::Replace:
+                assert(edit.index < parent_size && "Remove/Replace requires existing element");
+                break;
+            case TransientOverlay::Edit::Append:
+                // No index validation needed
+                break;
         }
     }
 }
