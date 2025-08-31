@@ -1,5 +1,7 @@
 # Focus Preservation (Perf-Preserving) — CalSession/Immer-Zipper
 
+> **Note**: This specification covers focus preservation only. For bulk edit optimization, transient usage, and other performance features, see [v2.md](v2.md).
+
 ## 0) Scope & goals
 
 Preserve the **logical focus** (cursor) across `commit()` so that the returned zipper remains at “the same place” in the tree as before commit, without changing our asymptotics:
@@ -12,7 +14,9 @@ Preserve the **logical focus** (cursor) across `commit()` so that the returned z
 
 * **Breadcrumb path**: stack of crumbs (parent handle + child index) from root to focus, held in `absl::InlinedVector` sized for our p95 depth (zero allocs on hot path). ([abseil.io][6], [ROS Documentation][7])
 * **Overlay**: per-step edit log (insert/remove/replace/append) scoped to the **focused parent**; no I/O; normalized at commit.
-* **Logical focus**: the node that a user would consider “the same place,” defined by the **post-edit index remap** at the focused parent plus unchanged ancestor indices.
+* **Node-focus mode (v1.0)**: Focus preservation where the focus stays on the same node instance after commit. Breadcrumb indices remain unchanged since edits apply to the focused node's children, not the parent's children.
+* **Child-focus mode (future)**: Focus preservation where the focus tracks a specific child position within its parent container, requiring index remapping when siblings are modified.
+* **Logical focus**: In node-focus mode, the same node instance. In child-focus mode, the node that a user would consider "the same place," defined by the **post-edit index remap** at the focused parent plus unchanged ancestor indices.
 
 ## 2) Invariants
 
@@ -51,13 +55,17 @@ Preserve the **logical focus** (cursor) across `commit()` so that the returned z
 
 6. **Derive the post-commit focus target**
 
-   * If the original focus child still exists: `target_index = remap(old_index)`.
-   * If **Removed**: apply policy (Nearest/Parent; §6) to choose a valid sibling or the parent as new focus.
+   * **Node-focus mode (v1.0)**: Focus remains on the same node instance. Breadcrumb indices unchanged since edits apply to focused node's children.
+   * **Child-focus mode (future)**: If the original focus child still exists: `target_index = remap(old_index)`. If **Removed**: apply policy (Nearest/Parent; §6) to choose a valid sibling or the parent as new focus.
 
 7. **Rebuild breadcrumbs (focus preservation)**
-   Walk from `root'` down using the recorded ancestor indices (unchanged) and `target_index` at the focused parent level to reconstruct `path'` and `focus'`. Cost **O(d)** with O(1) per hop. ([gallium.inria.fr][1])
+   **Timing: Start `t_path_rebuild_us` measurement.**
+   * **Node-focus mode**: Walk from `root'` down using unchanged breadcrumb indices to reconstruct `path'` and `focus'`.
+   * **Child-focus mode**: Walk from `root'` down using ancestor indices (unchanged) and `target_index` at focused parent level.
+   * Cost **O(d)** with O(1) per hop. ([gallium.inria.fr][1])
+   * **Exception handling**: If focus promotion to parent required, clear path and set focus to parent.
 
-8. **Return** `(root', path', focus')`.
+8. **Return** `(root', path', focus')` with timing telemetry.
 
 > **Net complexity:** unchanged **O((d+k)·log f)** for commit, plus **O(d)** nav to rebuild the path (subsumed in practice). ([sinusoid.es][4], [public.sinusoid.es][5])
 
@@ -68,19 +76,50 @@ Preserve the **logical focus** (cursor) across `commit()` so that the returned z
 
 ## 6) Focus-removed policies
 
+### Node-Focus Mode (v1.0 Current Implementation)
+
+In node-focus mode, the focus stays on the same node instance after commit. Focus removal policies only apply when the focused node itself becomes invalid (rare edge case):
+
+* **Parent (node-focus default):** Promote focus to parent node when focused node becomes invalid
+* **Exception handling:** Throws `FocusPromoteToParent` exception, caught by commit to set `focus_preserved = false`
+
+### Child-Focus Mode (Future Implementation)
+
+In child-focus mode, policies apply when a focused child position is affected by sibling edits:
+
 * **Nearest (default):** pick right sibling if available, else left; stay at the same parent.
 * **Parent:** promote focus to the parent node.
-  Each policy yields a single deterministic `target_index` (or “parent”) given the normalized edits. Record which policy was used in telemetry.
+
+Each policy yields a single deterministic `target_index` (or "parent") given the normalized edits. Record which policy was used in telemetry.
+
+### Policy Selection
+
+Current implementation uses node-focus mode exclusively. Child-focus mode will be available in future versions for applications requiring position-based focus tracking.
 
 ## 7) Determinism & telemetry (CAR)
 
-Emit the following on each commit:
+### Focus-Specific Telemetry Fields
 
-* `car.commit.depth_d`, `car.commit.k_parent_edits`, `car.commit.f_local`
-* `car.commit.edit_normalized` (bool), `car.commit.used_transient` (bool)
-* `car.focus.old_index`, `car.focus.new_index`, `car.focus.policy`
-* `car.commit.t_us` (wall time), `car.nav.path_rebuild_us`
-  These fields ensure reproducible replays and allow us to validate scaling vs `(d+k)` and log-factor behavior. (Background on persistent vectors and their log behavior: RRB vector papers.) ([cs.purdue.edu][9], [infoscience.epfl.ch][10])
+Emit the following focus preservation metrics on each commit:
+
+* **Focus tracking**: `focus_old_idx`, `focus_new_idx`, `focus_policy`
+* **Focus state**: `focus_preserved` (bool) - false only when promoted to parent
+* **Path metrics**: `t_path_rebuild_us` (wall time for breadcrumb reconstruction)
+* **Path overflow**: `path_spilled` (bool) - true if breadcrumb path exceeded inline capacity
+
+### Core Commit Telemetry (see v2.md for complete list)
+
+* `depth_d`, `k_parent_edits`, `f_local` (scaling validation)
+* `edit_normalized` (bool), `t_commit_us` (wall time)
+* `root_epoch` (versioning for replay consistency)
+
+### Focus Preservation Validation
+
+* **Node-focus mode**: `focus_old_idx == focus_new_idx` (breadcrumb indices unchanged)
+* **Child-focus mode**: `focus_new_idx` reflects post-edit index remap
+* **Parent promotion**: `focus_preserved == false` and `focus_policy == Parent`
+
+These fields ensure reproducible replays and validate focus preservation correctness across both current and future focus modes. (Background on persistent vectors: [cs.purdue.edu][9], [infoscience.epfl.ch][10])
 
 ## 8) SLO & gating
 
@@ -89,17 +128,58 @@ Emit the following on each commit:
 
 ## 9) Safety & edge cases
 
+### Focus Preservation Safety Mechanisms
+
+* **Path overflow detection**: `path_spilled` telemetry tracks when breadcrumb path exceeds `INLINE_DEPTH` (64)
+* **Defensive index clamping**: `guard_clamped` telemetry tracks when indices require clamping (indicates potential bugs)
+* **Exception handling**: `FocusPromoteToParent` exception for graceful parent promotion with telemetry tracking
+* **Debug validation**: Comprehensive invariant checking in debug builds with detailed error reporting
+
+### Node-Focus Mode Safety
+
+* **Breadcrumb consistency**: Validate that path rebuild reaches the same logical node
+* **Focus instance preservation**: Ensure focus node handle identity preserved across commit
+* **Path capacity**: Monitor inline vector spillage to optimize `INLINE_DEPTH` setting
+
+### Child-Focus Mode Safety (Future)
+
 * **Out-of-range indices**: guard and convert to `Removed` → policy applies.
-* **Empty parent post-edits**: `Nearest` becomes “no right/left”; fall back to `Parent`.
-* **Concurrent edits:** overlay is single-parent by contract; if the model evolves, reject multi-parent overlays in the hot path.
-* **Transient use:** only when `k ≥ K_TRANSIENT` and all edits hit the same parent; entering/exiting is O(1). ([Clojure][8])
+* **Empty parent post-edits**: `Nearest` becomes "no right/left"; fall back to `Parent`.
+* **Index remap validation**: Verify that remapped indices fall within valid range
+
+### General Safety
+
+* **Concurrent edits:** overlay is single-parent by contract; reject multi-parent overlays in the hot path.
+* **Atomic updates**: State changes are atomic - either full success or no change on exception
 
 ## 10) Test plan (minimal but decisive)
 
-* **Path invariant:** random tree + random path + random normalized edits → after commit, `path'` replay down from `root'` lands exactly on `focus'`.
-* **Removed cases:** enumerate small parents; verify `Nearest`/`Parent` choices deterministically.
-* **Asymptotics:** sweep `(d,k,f)`; check linear fit of time vs `(d+k)` with slope increasing modestly with `f` (log factor).
-* **Replay:** fixed seed/profile yields identical `path'/focus'` and CAR.
+### Node-Focus Mode Tests (v1.0)
+
+* **Path invariant**: Random tree + random path + random normalized edits → after commit, `path'` replay down from `root'` lands exactly on `focus'`
+* **Focus preservation**: Verify `focus_preserved = true` in normal cases, `= false` only on parent promotion
+* **Breadcrumb stability**: Confirm `focus_old_idx == focus_new_idx` (indices unchanged in node-focus mode)  
+* **Exception handling**: Test `FocusPromoteToParent` exception scenarios with proper telemetry
+* **Path capacity**: Test deep trees to verify inline vector behavior and `path_spilled` detection
+
+### Child-Focus Mode Tests (Future Implementation)
+
+* **Removed cases**: Enumerate small parents; verify `Nearest`/`Parent` choices deterministically
+* **Index remapping**: Test that `focus_new_idx` correctly reflects post-edit child position
+* **Policy application**: Verify deterministic policy selection with consistent telemetry
+
+### Common Test Scenarios
+
+* **Asymptotics**: Sweep `(d,k,f)`; check linear fit of focus preservation time vs `d` (path rebuild cost)
+* **Replay determinism**: Fixed seed/profile yields identical `path'/focus'` and focus telemetry
+* **Timing validation**: Verify `t_path_rebuild_us` measurement accuracy and overhead bounds
+* **Telemetry completeness**: All focus-specific telemetry fields populated correctly
+
+### Focus Preservation Gate Tests
+
+* **Structural sharing preservation**: Focus preservation must not impact commit sharing performance
+* **No allocation hotpath**: Path rebuild within inline capacity should not allocate
+* **Exception safety**: Partial commit failures leave zipper in valid state
 
 ---
 
