@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.14)
 project(immer-zipper VERSION 2.0.0 LANGUAGES CXX)
 
+# Set C++ standard globally BEFORE any dependencies (required for Abseil 20250814.0+)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 # ============================================================================
 # Options (only for tests/examples/benchmarks, NOT for modules!)
 # ============================================================================
@@ -118,11 +123,15 @@ endif()
 FetchContent_Declare(
     absl
     GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-    GIT_TAG 20240116.2  # LTS release
+    GIT_TAG 20240722.0  # Release with ARM64 SSE4.1 fix
 )
+# C++ standard is set globally at the top
+
 set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
 set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
+
+
 FetchContent_MakeAvailable(absl)
 
 # Optional: Google Benchmark for performance testing
@@ -167,7 +176,10 @@ if(ZIPPER_ENABLE_SANITIZERS)
         test_inlined_vector
         test_navigation_boundaries
         test_overlay_operations
-        # NEVER: test_sprint0_complete, test_sprint1_complete (contain benchmarks!)
+        test_branching_operations
+        test_snapshot_ring
+        test_focus_preservation_comprehensive
+        # NEVER: test_sprint0_complete, test_sprint1_complete, test_sprint3*_complete (contain benchmarks!)
         # NEVER: bench_navigation, bench_* or anything with benchmarks
     )
     
@@ -231,10 +243,7 @@ target_link_libraries(immer-zipper INTERFACE
 # All patterns are always available - no compile definitions needed!
 target_compile_features(immer-zipper INTERFACE cxx_std_20)
 
-# Set C++ standard explicitly for better compatibility
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+# C++ standard is set above before Abseil dependency
 
 # ============================================================================
 # Coverage Configuration
@@ -284,7 +293,7 @@ if(ZIPPER_BUILD_TESTS)
     #     immer-zipper
     #     benchmark::benchmark
     # )
-    # target_compile_features(test_memory_policies_v2 PRIVATE cxx_std_17)
+    # target_compile_features(test_memory_policies_v2 PRIVATE cxx_std_20)
     # add_test(NAME sprint0_memory_policies COMMAND test_memory_policies_v2)
     # set_tests_properties(sprint0_memory_policies PROPERTIES LABELS "v2;sprint0")
     
@@ -294,7 +303,7 @@ if(ZIPPER_BUILD_TESTS)
     #     immer-zipper
     #     benchmark::benchmark
     # )
-    # target_compile_features(test_sprint0_validation PRIVATE cxx_std_17)
+    # target_compile_features(test_sprint0_validation PRIVATE cxx_std_20)
     # add_test(NAME sprint0_validation COMMAND test_sprint0_validation)
     # set_tests_properties(sprint0_validation PROPERTIES LABELS "v2;sprint0;validation")
     
@@ -305,7 +314,7 @@ if(ZIPPER_BUILD_TESTS)
     # Navigation boundary tests
     add_executable(test_navigation_boundaries tests/correctness/navigation/test_navigation_boundaries.cpp)
     target_link_libraries(test_navigation_boundaries PRIVATE immer-zipper)
-    target_compile_features(test_navigation_boundaries PRIVATE cxx_std_17)
+    target_compile_features(test_navigation_boundaries PRIVATE cxx_std_20)
     add_test(NAME navigation_boundaries COMMAND test_navigation_boundaries)
     set_tests_properties(navigation_boundaries PROPERTIES LABELS "correctness;navigation")
     
@@ -315,22 +324,52 @@ if(ZIPPER_BUILD_TESTS)
     # Overlay operation tests  
     add_executable(test_overlay_operations tests/correctness/editing/test_overlay_operations.cpp)
     target_link_libraries(test_overlay_operations PRIVATE immer-zipper)
-    target_compile_features(test_overlay_operations PRIVATE cxx_std_17)
+    target_compile_features(test_overlay_operations PRIVATE cxx_std_20)
     add_test(NAME overlay_operations COMMAND test_overlay_operations)
     set_tests_properties(overlay_operations PROPERTIES LABELS "correctness;editing")
     
     # Apply sanitizers if enabled (safe - in whitelist)
     apply_sanitizers_safe(test_overlay_operations)
     
+    # Sprint 3A: Branching correctness tests
+    add_executable(test_branching_operations tests/correctness/branching/test_branching_operations.cpp)
+    target_link_libraries(test_branching_operations PRIVATE immer-zipper)
+    target_compile_features(test_branching_operations PRIVATE cxx_std_20)
+    add_test(NAME branching_operations COMMAND test_branching_operations)
+    set_tests_properties(branching_operations PROPERTIES LABELS "correctness;branching;sprint3a")
+    
+    # Apply sanitizers if enabled (safe - correctness test)
+    apply_sanitizers_safe(test_branching_operations)
+    
+    # Sprint 3B: Snapshot ring buffer correctness tests
+    add_executable(test_snapshot_ring tests/correctness/snapshots/test_snapshot_ring.cpp)
+    target_link_libraries(test_snapshot_ring PRIVATE immer-zipper)
+    target_compile_features(test_snapshot_ring PRIVATE cxx_std_20)
+    add_test(NAME snapshot_ring COMMAND test_snapshot_ring)
+    set_tests_properties(snapshot_ring PROPERTIES LABELS "correctness;snapshots;sprint3b")
+    
+    # Apply sanitizers if enabled (safe - correctness test)
+    apply_sanitizers_safe(test_snapshot_ring)
+    
     # Comprehensive InlinedVector safety test suite (all tests consolidated)
     add_executable(test_inlined_vector tests/correctness/safety/test_inlined_vector.cpp)
     target_link_libraries(test_inlined_vector PRIVATE immer-zipper)
-    target_compile_features(test_inlined_vector PRIVATE cxx_std_17)
+    target_compile_features(test_inlined_vector PRIVATE cxx_std_20)
     add_test(NAME inlined_vector COMMAND test_inlined_vector)
     set_tests_properties(inlined_vector PROPERTIES LABELS "correctness;safety;critical;comprehensive")
     
     # Apply sanitizers if enabled (safe - in whitelist)
     apply_sanitizers_safe(test_inlined_vector)
+    
+    # Focus preservation comprehensive test suite
+    add_executable(test_focus_preservation_comprehensive tests/correctness/focus_preservation/test_focus_preservation_comprehensive.cpp)
+    target_link_libraries(test_focus_preservation_comprehensive PRIVATE immer-zipper)
+    target_compile_features(test_focus_preservation_comprehensive PRIVATE cxx_std_20)
+    add_test(NAME focus_preservation_comprehensive COMMAND test_focus_preservation_comprehensive)
+    set_tests_properties(focus_preservation_comprehensive PROPERTIES LABELS "correctness;focus_preservation;comprehensive")
+    
+    # Apply sanitizers if enabled (safe - correctness test)
+    apply_sanitizers_safe(test_focus_preservation_comprehensive)
     
     # ========================================================================
     # Performance Benchmarks (only built when benchmarks are enabled)
@@ -344,7 +383,7 @@ if(ZIPPER_BUILD_TESTS)
             benchmark::benchmark
             absl::inlined_vector  # Temporarily using Abseil version
         )
-        target_compile_features(bench_navigation PRIVATE cxx_std_17)
+        target_compile_features(bench_navigation PRIVATE cxx_std_20)
     
     # SAFETY: Mark as benchmark to prevent sanitizer contamination
     set_target_properties(bench_navigation PROPERTIES
@@ -364,7 +403,7 @@ if(ZIPPER_BUILD_TESTS)
             immer-zipper
             benchmark::benchmark
         )
-        target_compile_features(bench_navigation_production_payloads PRIVATE cxx_std_17)
+        target_compile_features(bench_navigation_production_payloads PRIVATE cxx_std_20)
         
         # SAFETY: Mark as benchmark to prevent sanitizer contamination
         set_target_properties(bench_navigation_production_payloads PROPERTIES
@@ -378,34 +417,13 @@ if(ZIPPER_BUILD_TESTS)
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
         
-        # Sprint 1 production payload benchmarks with ABSEIL
-        add_executable(bench_navigation_production_payloads_abseil tests/performance/sprint1/bench_navigation_production_payloads_abseil.cpp)
-        target_link_libraries(bench_navigation_production_payloads_abseil PRIVATE 
-            immer-zipper
-            benchmark::benchmark
-            absl::inlined_vector
-        )
-        target_compile_features(bench_navigation_production_payloads_abseil PRIVATE cxx_std_17)
-        
-        # SAFETY: Mark as benchmark to prevent sanitizer contamination
-        set_target_properties(bench_navigation_production_payloads_abseil PROPERTIES
-            IS_BENCHMARK TRUE
-            EXCLUDE_FROM_SANITIZERS TRUE
-        )
-        
-        # Add compile-time protection
-        target_compile_definitions(bench_navigation_production_payloads_abseil PRIVATE
-            IS_BENCHMARK_BUILD=1
-            NDEBUG  # Ensure assertions are off for accurate measurements
-        )
-        
         # Sprint 1 update operations benchmarks (exact copy from test_sprint1_complete.cpp)
         add_executable(bench_updates_production_patterns tests/performance/sprint1/bench_updates_production_patterns.cpp)
         target_link_libraries(bench_updates_production_patterns PRIVATE 
             immer-zipper
             benchmark::benchmark
         )
-        target_compile_features(bench_updates_production_patterns PRIVATE cxx_std_17)
+        target_compile_features(bench_updates_production_patterns PRIVATE cxx_std_20)
         
         # SAFETY: Mark as benchmark to prevent sanitizer contamination
         set_target_properties(bench_updates_production_patterns PROPERTIES
@@ -425,7 +443,7 @@ if(ZIPPER_BUILD_TESTS)
             immer-zipper
             benchmark::benchmark
         )
-        target_compile_features(bench_focus_preservation_overhead PRIVATE cxx_std_17)
+        target_compile_features(bench_focus_preservation_overhead PRIVATE cxx_std_20)
         
         # SAFETY: Mark as benchmark to prevent sanitizer contamination
         set_target_properties(bench_focus_preservation_overhead PROPERTIES
@@ -435,6 +453,46 @@ if(ZIPPER_BUILD_TESTS)
         
         # Add compile-time protection
         target_compile_definitions(bench_focus_preservation_overhead PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 3A: Branching Performance Benchmarks
+        add_executable(bench_branching tests/performance/sprint3/bench_branching.cpp)
+        target_link_libraries(bench_branching PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(bench_branching PRIVATE cxx_std_20)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_branching PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_branching PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 3B: Snapshot Performance Benchmarks  
+        add_executable(bench_snapshots tests/performance/sprint3/bench_snapshots.cpp)
+        target_link_libraries(bench_snapshots PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(bench_snapshots PRIVATE cxx_std_20)
+        
+        # SAFETY: Mark as benchmark to prevent sanitizer contamination
+        set_target_properties(bench_snapshots PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(bench_snapshots PRIVATE
             IS_BENCHMARK_BUILD=1
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
@@ -452,7 +510,7 @@ if(ZIPPER_BUILD_TESTS)
         immer-zipper
         benchmark::benchmark
     )
-    target_compile_features(test_sprint0_complete PRIVATE cxx_std_17)
+    target_compile_features(test_sprint0_complete PRIVATE cxx_std_20)
     add_test(NAME sprint0_complete COMMAND test_sprint0_complete)
     set_tests_properties(sprint0_complete PROPERTIES LABELS "integration;sprint0")
     
@@ -474,7 +532,7 @@ if(ZIPPER_BUILD_TESTS)
         immer-zipper
         benchmark::benchmark
     )
-    target_compile_features(test_sprint1_complete PRIVATE cxx_std_17)
+    target_compile_features(test_sprint1_complete PRIVATE cxx_std_20)
     add_test(NAME sprint1_complete COMMAND test_sprint1_complete)
     set_tests_properties(sprint1_complete PROPERTIES LABELS "integration;sprint1")
     
@@ -486,6 +544,50 @@ if(ZIPPER_BUILD_TESTS)
     
         # Add compile-time protection
         target_compile_definitions(test_sprint1_complete PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 3A complete validation suite (contains benchmarks - NO SANITIZERS)
+        add_executable(test_sprint3a_complete tests/integration/test_sprint3a_complete.cpp)
+        target_link_libraries(test_sprint3a_complete PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(test_sprint3a_complete PRIVATE cxx_std_20)
+        add_test(NAME sprint3a_complete COMMAND test_sprint3a_complete)
+        set_tests_properties(sprint3a_complete PROPERTIES LABELS "integration;sprint3a")
+        
+        # SAFETY: This test contains benchmarks - protect from sanitizers
+        set_target_properties(test_sprint3a_complete PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(test_sprint3a_complete PRIVATE
+            IS_BENCHMARK_BUILD=1
+            NDEBUG  # Ensure assertions are off for accurate measurements
+        )
+        
+        # Sprint 3B complete validation suite (contains benchmarks - NO SANITIZERS)
+        add_executable(test_sprint3b_complete tests/integration/test_sprint3b_complete.cpp)
+        target_link_libraries(test_sprint3b_complete PRIVATE 
+            immer-zipper
+            benchmark::benchmark
+        )
+        target_compile_features(test_sprint3b_complete PRIVATE cxx_std_20)
+        add_test(NAME sprint3b_complete COMMAND test_sprint3b_complete)
+        set_tests_properties(sprint3b_complete PROPERTIES LABELS "integration;sprint3b")
+        
+        # SAFETY: This test contains benchmarks - protect from sanitizers
+        set_target_properties(test_sprint3b_complete PROPERTIES
+            IS_BENCHMARK TRUE
+            EXCLUDE_FROM_SANITIZERS TRUE
+        )
+        
+        # Add compile-time protection
+        target_compile_definitions(test_sprint3b_complete PRIVATE
             IS_BENCHMARK_BUILD=1
             NDEBUG  # Ensure assertions are off for accurate measurements
         )
@@ -503,7 +605,7 @@ if(ZIPPER_BUILD_BENCHMARKS)
     #     immer-zipper
     #     benchmark::benchmark
     # )
-    # target_compile_features(bench_baseline PRIVATE cxx_std_17)
+    # target_compile_features(bench_baseline PRIVATE cxx_std_20)
     
     # # Custom target for Sprint 0 exit criteria
     # add_custom_target(sprint0_exit_criteria

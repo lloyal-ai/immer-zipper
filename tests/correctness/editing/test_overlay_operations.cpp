@@ -97,11 +97,86 @@ void test_overlay_discard() {
     std::cout << "✅ Overlay discard test passed\n";
 }
 
+// TDD Tests - Expected to FAIL with current fast-path implementation
+void test_depth_focus_only_edit_root_visibility() {
+    std::cout << "--- Testing depth>0 focus-only edit root visibility (EXPECTED TO FAIL) ---\n";
+    
+    // Create tree: root(0) -> child(100) -> grandchild(200) 
+    TestHandle grandchild{TestNode{200, {}}};
+    TestNode child{100, {}};
+    child.children = child.children.push_back(grandchild);
+    TestNode root{0, {}};
+    root.children = root.children.push_back(TestHandle{child});
+    
+    TestZipper z(TestHandle{root});
+    z = z.down(0).down(0);  // Focus on grandchild (depth=2, value=200)
+    
+    // Focus-only edit: change grandchild value 200 -> 999
+    z.begin_overlay().with_focus(TestNode{999}).commit();
+    
+    // CRITICAL: Change must be visible from root
+    // This WILL FAIL with current fast-path - ancestors still point to old value
+    int actual_value = z.root().get().children[0].get().children[0].get().value;
+    std::cout << "Expected grandchild value: 999, Actual: " << actual_value << "\n";
+    assert(actual_value == 999 && "Focus-only edit at depth>0 must be visible from root");
+    
+    std::cout << "✅ Depth focus-only edit root visibility test passed\n";
+}
+
+void test_branch_metadata_after_focus_edit() {
+    std::cout << "--- Testing branch metadata consistency after focus edit (EXPECTED TO FAIL) ---\n";
+    
+    TestHandle root{TestNode{100, {}}};
+    TestZipper z(root);
+    
+    // Create branch and modify focus
+    auto branch_z = z.branch("test_branch");
+    branch_z.begin_overlay().with_focus(TestNode{200}).commit();
+    
+    // Branch metadata should reflect the new root
+    assert(branch_z.has_branch("test_branch"));
+    
+    // Try to checkout and verify the branch has the updated root
+    auto checkout_success = branch_z.checkout("test_branch");
+    std::cout << "Checkout success: " << checkout_success << ", Focus value: " << branch_z.focus().value << "\n";
+    assert(checkout_success && "Branch checkout should succeed with updated metadata");
+    assert(branch_z.focus().value == 200 && "Branch should have updated root after focus edit");
+    
+    std::cout << "✅ Branch metadata after focus edit test passed\n";
+}
+
+void test_focus_edit_telemetry_accuracy() {
+    std::cout << "--- Testing telemetry accuracy for focus-only edits (EXPECTED TO FAIL) ---\n";
+    
+    TestHandle root{TestNode{0, {TestHandle{TestNode{100, {}}}}}};
+    TestZipper z(root);
+    z = z.down(0);  // Focus on child at depth=1
+    
+    z.begin_overlay().with_focus(TestNode{200}).commit();
+    
+    const auto& telemetry = z.last_commit_telemetry();
+    std::cout << "Telemetry - depth: " << telemetry.depth_d 
+              << ", commit_time: " << telemetry.t_commit_us 
+              << ", epoch: " << telemetry.root_epoch << "\n";
+              
+    assert(telemetry.depth_d == 1 && "Should track depth correctly");
+    assert(telemetry.t_commit_us > 0 && "Should have timing measurement"); 
+    assert(telemetry.root_epoch > 0 && "Should increment epoch");
+    
+    std::cout << "✅ Focus edit telemetry accuracy test passed\n";
+}
+
 int main() {
     test_overlay_idempotent();
     test_commit_correctness();
     test_structural_sharing();
     test_overlay_discard();
+    
+    // TDD Tests - Expected to fail with current implementation
+    std::cout << "\n=== TDD Tests (Expected to fail initially) ===\n";
+    test_depth_focus_only_edit_root_visibility();
+    test_branch_metadata_after_focus_edit();
+    test_focus_edit_telemetry_accuracy();
     
     std::cout << "\nAll overlay operation tests passed!\n";
     return 0;

@@ -27,8 +27,6 @@
 #include <vector>
 #include <cassert>
 #include <absl/container/inlined_vector.h>
-
-#include "core/inlined_vector.hpp"
 #include "core/breadcrumb.hpp"
 
 namespace imz {
@@ -123,6 +121,14 @@ public:
         , snapshot_tail_(0)
         , next_snapshot_id_(1)
         , timeline_position_(0) {
+        // Initialize "main" branch in branches map
+        Branch main_branch{
+            .name = "main",
+            .root = root,
+            .parent_branch = {},  // Empty vector - main has no parent
+            .created = std::chrono::steady_clock::now()
+        };
+        branches_ = branches_.set("main", main_branch);
     }
     
     // Navigation operations - Basic implementation for Sprint 0 testing
@@ -231,6 +237,169 @@ public:
     // Telemetry accessor
     const CommitTelemetry& last_commit_telemetry() const { return last_telemetry_; }
     
+    // Sprint 3A: Basic Branching Operations
+    Zipper branch(const std::string& name) const {
+        // Create new branch via structural sharing - O(1) operation
+        if (branches_.find(name) != nullptr) {
+            // Branch already exists, return current zipper unchanged
+            return *this;
+        }
+        
+        Zipper new_branch = *this;
+        Branch branch_info{
+            .name = name,
+            .root = root_,
+            .parent_branch = {current_branch_},
+            .created = std::chrono::steady_clock::now()
+        };
+        
+        new_branch.branches_ = branches_.set(name, branch_info);
+        new_branch.current_branch_ = name;
+        return new_branch;
+    }
+    
+    bool checkout(const std::string& name) {
+        auto branch_ptr = branches_.find(name);
+        if (!branch_ptr) {
+            return false; // Branch doesn't exist
+        }
+        
+        const Branch& branch_info = *branch_ptr;
+        root_ = branch_info.root;
+        current_branch_ = name;
+        
+        // Reset focus to root when switching branches for safety
+        focus_ = root_;
+        path_.clear();
+        
+        return true;
+    }
+    
+    Zipper merge(const std::string& source_branch) const {
+        auto source_ptr = branches_.find(source_branch);
+        if (!source_ptr) {
+            return *this; // Source branch doesn't exist, return unchanged
+        }
+        
+        const Branch& source = *source_ptr;
+        
+        // Simple merge: create new zipper with source root but current branch metadata
+        Zipper merged = *this;
+        merged.root_ = source.root;
+        merged.focus_ = source.root;
+        merged.path_.clear(); // Reset to root after merge
+        
+        return merged;
+    }
+    
+    // Branch metadata accessors
+    std::string current_branch() const { return current_branch_; }
+    bool has_branch(const std::string& name) const { return branches_.find(name) != nullptr; }
+    size_t branch_count() const { return branches_.size(); }
+    
+    // Sprint 3B: Snapshot Operations with Ring Buffer
+    uint64_t snapshot() const {
+        // Find next slot in ring buffer
+        size_t next_head = (snapshot_head_ + 1) % SNAPSHOT_RING_SIZE;
+        
+        // If ring is full, advance tail (evict oldest)
+        size_t new_tail = snapshot_tail_;
+        if (next_head == snapshot_tail_ && snapshots_[snapshot_head_].has_value()) {
+            new_tail = (snapshot_tail_ + 1) % SNAPSHOT_RING_SIZE;
+        }
+        
+        // Create focus path from current path
+        absl::InlinedVector<size_t, 64> focus_path;
+        focus_path.reserve(path_.size());
+        for (const auto& crumb : path_) {
+            focus_path.push_back(crumb.index);
+        }
+        
+        // Create snapshot with differential storage
+        Snapshot new_snapshot{
+            .id = next_snapshot_id_,
+            .root = root_,
+            .focus_path = std::move(focus_path),
+            .deltas_from_previous = compute_deltas_from_previous()
+        };
+        
+        // Store in ring buffer
+        const_cast<Zipper*>(this)->snapshots_[snapshot_head_] = std::move(new_snapshot);
+        const_cast<Zipper*>(this)->snapshot_head_ = next_head;
+        const_cast<Zipper*>(this)->snapshot_tail_ = new_tail;
+        
+        uint64_t snapshot_id = next_snapshot_id_;
+        const_cast<Zipper*>(this)->next_snapshot_id_++;
+        
+        return snapshot_id;
+    }
+    
+    bool restore(uint64_t snapshot_id) {
+        // Find snapshot in ring buffer
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            const auto& snap_opt = snapshots_[i];
+            if (snap_opt && snap_opt->id == snapshot_id) {
+                const Snapshot& snapshot = *snap_opt;
+                
+                // Restore root and rebuild path to focus
+                root_ = snapshot.root;
+                
+                // Rebuild path from focus_path indices
+                path_.clear();
+                handle current = root_;
+                
+                for (size_t idx : snapshot.focus_path) {
+                    if (idx >= current.get().children.size()) {
+                        // Invalid path, reset to root
+                        path_.clear();
+                        focus_ = root_;
+                        return false;
+                    }
+                    
+                    path_.push_back(Breadcrumb<handle>(current, idx));
+                    current = current.get().children[idx];
+                }
+                
+                focus_ = current;
+                return true;
+            }
+        }
+        
+        return false; // Snapshot not found (evicted or never existed)
+    }
+    
+    // Snapshot ring buffer metadata
+    size_t snapshot_count() const {
+        size_t count = 0;
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            if (snapshots_[i].has_value()) {
+                count++;
+            }
+        }
+        return count;
+    }
+    
+    uint64_t oldest_snapshot_id() const {
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            if (snapshots_[i].has_value()) {
+                return snapshots_[i]->id;
+            }
+        }
+        return 0; // No snapshots
+    }
+    
+    uint64_t newest_snapshot_id() const {
+        if (snapshot_head_ == snapshot_tail_) {
+            return 0; // No snapshots
+        }
+        
+        size_t prev_head = (snapshot_head_ + SNAPSHOT_RING_SIZE - 1) % SNAPSHOT_RING_SIZE;
+        if (snapshots_[prev_head].has_value()) {
+            return snapshots_[prev_head]->id;
+        }
+        return 0;
+    }
+    
     // Accessors
     const Node& focus() const { return focus_.get(); }
     const handle& root() const { return root_; }
@@ -260,14 +429,20 @@ private:
     };
     std::optional<TransientOverlay> overlay_;
     
-    // Branching - cheap via structural sharing (spec lines 305-314)
+    // Branching - cheap via structural sharing (spec lines 305-314)  
     struct Branch {
         std::string name;
         handle root;
         std::vector<std::string> parent_branch;  // For merge finding
         std::chrono::steady_clock::time_point created;
+        
+        // Required for immer::map operations
+        bool operator==(const Branch& other) const {
+            return name == other.name && root == other.root;
+        }
     };
-    immer::map<std::string, Branch, HotPathMP> branches_;
+    using BranchMap = immer::map<std::string, Branch>;
+    BranchMap branches_;
     std::string current_branch_;
     
     // Snapshots - differential with structural sharing (spec lines 316-328)
@@ -320,6 +495,13 @@ private:
                                                  std::optional<size_t> override_last = std::nullopt) const;
     children_type apply_bucketized_edits(children_type kids, const EditBuckets& buckets) const;
     
+    // Sprint 3B: Differential snapshot computation
+    immer::vector<typename Snapshot::Delta, HotPathMP> compute_deltas_from_previous() const;
+    bool trees_equal(const handle& a, const handle& b) const;
+    void compute_tree_diff(const handle& old_tree, const handle& new_tree, 
+                          std::vector<size_t>& current_path,
+                          std::vector<typename Snapshot::Delta>& deltas) const;
+    
     // Validation helpers (debug only)
     #ifndef NDEBUG
     void validate_overlay_invariants() const;
@@ -347,17 +529,47 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
     
     // Fast path: focus-only modification (no child edits)
     if (overlay_->child_edits.empty()) {
+        auto t0 = std::chrono::high_resolution_clock::now();
+        CommitTelemetry telemetry{};
+
         if (overlay_->modified_focus) {
-            focus_ = focus_.update([&](const Node& f) {
+            auto new_focus = focus_.update([&](const Node& f) {
                 return *overlay_->modified_focus;
             });
+
+            // Bubble to root if depth > 0; O(d · log f). O(1) when at root.
+            handle new_root = path_.empty()
+                ? new_focus
+                : rebuild_ancestors(new_focus);
+
+            // Update state
+            focus_ = new_focus;
+            root_  = new_root;
+            telemetry.depth_d = static_cast<uint32_t>(path_.size());
+            telemetry.parent_children_before =
+            telemetry.parent_children_after  = static_cast<uint32_t>(new_focus.get().children.size());
+            telemetry.f_local = telemetry.parent_children_after;
+            telemetry.root_epoch = ++root_epoch_counter_;
+            telemetry.focus_old_idx = path_.empty() ? 0u : static_cast<uint32_t>(path_.back().index);
+            telemetry.focus_new_idx = telemetry.focus_old_idx;
+            telemetry.focus_policy  = FocusPolicy::Nearest;
+            telemetry.focus_preserved = true;
+            telemetry.t_path_rebuild_us = 0.0; // we didn't time it separately here
         }
+
         overlay_.reset();
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        telemetry.t_commit_us = std::chrono::duration<double, std::micro>(
-            end_time - start_time).count();
+
+        auto t1 = std::chrono::high_resolution_clock::now();
+        telemetry.t_commit_us =
+            std::chrono::duration<double, std::micro>(t1 - t0).count();
         last_telemetry_ = telemetry;
+
+        // Keep branch map in sync (you currently do this only in the slow path)
+        if (auto* cur = branches_.find(current_branch_)) {
+            Branch b = *cur;
+            b.root = root_;
+            branches_ = branches_.set(current_branch_, b);
+        }
         return *this;
     }
     
@@ -430,10 +642,11 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
         // - Therefore: breadcrumb indices remain unchanged after commit
         auto [new_path, new_focus] = rebuild_path_to_focus(new_root, path_, /*override_last=*/std::nullopt);
         
-        // Keep remap logic for future child-focus mode, but don't apply it for node-focus
-        [[maybe_unused]] size_t target_idx = resolve_policy_index(remap, 
-            new_focus_parent.get().children.size(), 
-            original_focus_idx, opts.policy);
+        // Check if focus node's children were all removed - handle focus policy
+        if (!overlay_->child_edits.empty() && new_focus.get().children.empty()) {
+            // All children removed - apply focus policy (may throw FocusPromoteToParent)
+            [[maybe_unused]] size_t target_idx = resolve_policy_index({}, 0, 0, opts.policy);
+        }
         
         // Check for path spill
         telemetry.path_spilled = (new_path.capacity() > INLINE_DEPTH);
@@ -475,6 +688,15 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
     #endif
     
     last_telemetry_ = telemetry;
+    
+    // Update current branch's root in branches map after commit
+    auto current_branch_ptr = branches_.find(current_branch_);
+    if (current_branch_ptr) {
+        Branch updated_branch = *current_branch_ptr;
+        updated_branch.root = root_;
+        branches_ = branches_.set(current_branch_, updated_branch);
+    }
+    
     return *this;
 }
 
@@ -766,6 +988,103 @@ auto Zipper<Node>::apply_bucketized_edits(children_type kids, const EditBuckets&
         bulk ? ApplyMode::BulkTransient : ApplyMode::PerOp;
 
     return out;
+}
+
+// Sprint 3B: Differential snapshot implementation
+template<typename Node>
+immer::vector<typename Zipper<Node>::Snapshot::Delta, HotPathMP> 
+Zipper<Node>::compute_deltas_from_previous() const {
+    std::vector<typename Snapshot::Delta> deltas;
+    
+    // If this is the first snapshot, or no previous snapshot exists
+    if (snapshot_head_ == snapshot_tail_) {
+        // No deltas - this will be the baseline
+        return immer::vector<typename Snapshot::Delta, HotPathMP>(deltas.begin(), deltas.end());
+    }
+    
+    // Find the most recent snapshot
+    size_t prev_slot = (snapshot_head_ + SNAPSHOT_RING_SIZE - 1) % SNAPSHOT_RING_SIZE;
+    if (snapshots_[prev_slot].has_value()) {
+        const Snapshot& prev = *snapshots_[prev_slot];
+        
+        // Compare current tree with previous tree
+        std::vector<size_t> path;
+        compute_tree_diff(prev.root, root_, path, deltas);
+    }
+    
+    return immer::vector<typename Snapshot::Delta, HotPathMP>(deltas.begin(), deltas.end());
+}
+
+template<typename Node>
+bool Zipper<Node>::trees_equal(const handle& a, const handle& b) const {
+    // Structural sharing check first - if same handle, definitely equal
+    if (a == b) return true;
+    
+    const Node& node_a = a.get();
+    const Node& node_b = b.get();
+    
+    // Check if nodes themselves are equal (this depends on Node having operator==)
+    return node_a == node_b;
+}
+
+template<typename Node>
+void Zipper<Node>::compute_tree_diff(const handle& old_tree, const handle& new_tree,
+                                    std::vector<size_t>& current_path,
+                                    std::vector<typename Snapshot::Delta>& deltas) const {
+    // If trees are structurally identical (via immer sharing), no diff needed
+    if (old_tree == new_tree) return;
+    
+    const Node& old_node = old_tree.get();
+    const Node& new_node = new_tree.get();
+    
+    // Check if node content changed (requires Node to have operator!=)
+    if (!(old_node == new_node)) {
+        deltas.push_back({
+            .op = Snapshot::Delta::NodeChanged,
+            .path = current_path,
+            .old_value = old_tree,
+            .new_value = new_tree
+        });
+    }
+    
+    // Compare children
+    const auto& old_children = old_node.children;
+    const auto& new_children = new_node.children;
+    
+    size_t old_size = old_children.size();
+    size_t new_size = new_children.size();
+    size_t common_size = std::min(old_size, new_size);
+    
+    // Compare existing children recursively
+    for (size_t i = 0; i < common_size; ++i) {
+        current_path.push_back(i);
+        compute_tree_diff(old_children[i], new_children[i], current_path, deltas);
+        current_path.pop_back();
+    }
+    
+    // Handle inserted children
+    for (size_t i = common_size; i < new_size; ++i) {
+        std::vector<size_t> child_path = current_path;
+        child_path.push_back(i);
+        deltas.push_back({
+            .op = Snapshot::Delta::ChildInserted,
+            .path = child_path,
+            .old_value = handle{}, // Empty for insertions
+            .new_value = new_children[i]
+        });
+    }
+    
+    // Handle removed children  
+    for (size_t i = new_size; i < old_size; ++i) {
+        std::vector<size_t> child_path = current_path;
+        child_path.push_back(i);
+        deltas.push_back({
+            .op = Snapshot::Delta::ChildRemoved,
+            .path = child_path,
+            .old_value = old_children[i],
+            .new_value = handle{} // Empty for removals
+        });
+    }
 }
 
 // Debug validation helpers

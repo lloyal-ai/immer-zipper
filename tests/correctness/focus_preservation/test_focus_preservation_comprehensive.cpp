@@ -8,7 +8,7 @@
  * - Equivalence Oracle (7.4)
  */
 
-#include "include/zipper/zipper.hpp"
+#include "zipper/zipper.hpp"
 #include <cassert>
 #include <iostream>
 #include <random>

@@ -34,7 +34,7 @@
 #endif
 
 #include <benchmark/benchmark.h>
-#include <zipper/zipper2.hpp>  // Test with Abseil InlinedVector
+#include <zipper/zipper.hpp>  // Main zipper implementation
 #include <atomic>
 #include <cstdlib>
 #include <new>
