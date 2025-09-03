@@ -297,6 +297,19 @@ public:
     bool has_branch(const std::string& name) const { return branches_.find(name) != nullptr; }
     size_t branch_count() const { return branches_.size(); }
     
+    // History enablers - monotonic commit identification
+    uint64_t commit_id() const { return root_epoch_counter_; }
+    
+    // History enablers - focus path extraction  
+    absl::InlinedVector<size_t, 64> focus_path_indices() const {
+        absl::InlinedVector<size_t, 64> indices;
+        indices.reserve(path_.size());
+        for (const auto& crumb : path_) {
+            indices.push_back(crumb.index);
+        }
+        return indices;
+    }
+    
     // Sprint 3B: Snapshot Operations with Ring Buffer
     uint64_t snapshot() const {
         // Find next slot in ring buffer
@@ -318,9 +331,50 @@ public:
         // Create snapshot with differential storage
         Snapshot new_snapshot{
             .id = next_snapshot_id_,
+            .commit_id = root_epoch_counter_,
+            .branch = current_branch_,
             .root = root_,
             .focus_path = std::move(focus_path),
             .deltas_from_previous = compute_deltas_from_previous()
+        };
+        
+        // Store in ring buffer
+        const_cast<Zipper*>(this)->snapshots_[snapshot_head_] = std::move(new_snapshot);
+        const_cast<Zipper*>(this)->snapshot_head_ = next_head;
+        const_cast<Zipper*>(this)->snapshot_tail_ = new_tail;
+        
+        uint64_t snapshot_id = next_snapshot_id_;
+        const_cast<Zipper*>(this)->next_snapshot_id_++;
+        
+        return snapshot_id;
+    }
+    
+    // Performance-optimized snapshot without differential computation
+    uint64_t snapshot_without_diff() const {
+        // Find next slot in ring buffer
+        size_t next_head = (snapshot_head_ + 1) % SNAPSHOT_RING_SIZE;
+        
+        // If ring is full, advance tail (evict oldest)
+        size_t new_tail = snapshot_tail_;
+        if (next_head == snapshot_tail_ && snapshots_[snapshot_head_].has_value()) {
+            new_tail = (snapshot_tail_ + 1) % SNAPSHOT_RING_SIZE;
+        }
+        
+        // Create focus path from current path
+        absl::InlinedVector<size_t, 64> focus_path;
+        focus_path.reserve(path_.size());
+        for (const auto& crumb : path_) {
+            focus_path.push_back(crumb.index);
+        }
+        
+        // Create snapshot without differential storage (O(d) vs O(changed_subtree))
+        Snapshot new_snapshot{
+            .id = next_snapshot_id_,
+            .commit_id = root_epoch_counter_,
+            .branch = current_branch_,
+            .root = root_,
+            .focus_path = std::move(focus_path),
+            .deltas_from_previous = {}  // Empty - no diff computation
         };
         
         // Store in ring buffer
@@ -400,6 +454,97 @@ public:
         return 0;
     }
     
+    // History enablers - snapshot metadata access
+    struct SnapshotMeta {
+        uint64_t snapshot_id;
+        uint64_t commit_id;
+        std::string_view branch;
+        size_t focus_path_len;
+        bool has_diff;
+    };
+    
+    std::optional<SnapshotMeta> get_snapshot_meta(uint64_t snapshot_id) const {
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            const auto& snap_opt = snapshots_[i];
+            if (snap_opt && snap_opt->id == snapshot_id) {
+                const Snapshot& snap = *snap_opt;
+                return SnapshotMeta{
+                    .snapshot_id = snap.id,
+                    .commit_id = snap.commit_id,
+                    .branch = snap.branch,
+                    .focus_path_len = snap.focus_path.size(),
+                    .has_diff = !snap.deltas_from_previous.empty()
+                };
+            }
+        }
+        return std::nullopt;
+    }
+    
+    std::vector<SnapshotMeta> list_snapshots() const {
+        std::vector<SnapshotMeta> result;
+        // Iterate newest to oldest (reverse order)
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            const auto& snap_opt = snapshots_[i];
+            if (snap_opt.has_value()) {
+                const Snapshot& snap = *snap_opt;
+                result.push_back(SnapshotMeta{
+                    .snapshot_id = snap.id,
+                    .commit_id = snap.commit_id,
+                    .branch = snap.branch,
+                    .focus_path_len = snap.focus_path.size(),
+                    .has_diff = !snap.deltas_from_previous.empty()
+                });
+            }
+        }
+        return result;
+    }
+    
+    // Snapshots - differential with structural sharing (spec lines 316-328)
+    struct Snapshot {
+        uint64_t id;
+        uint64_t commit_id;        // Monotonic commit ID at snapshot time
+        std::string branch;        // Branch name at snapshot time
+        handle root;
+        absl::InlinedVector<size_t, 64> focus_path;  // Indices from root
+
+        // Differential storage
+        struct Delta {
+            enum Op { NodeChanged, ChildInserted, ChildRemoved } op;
+            std::vector<size_t> path;  // Path to change
+            handle old_value;  // For rollback
+            handle new_value;  // For forward
+        };
+        immer::vector<Delta, HotPathMP> deltas_from_previous;
+    };
+
+    // History enablers - on-demand diff utilities
+    immer::vector<typename Snapshot::Delta, HotPathMP>
+    diff_between(uint64_t snapshot_a, uint64_t snapshot_b) const {
+        // Find both snapshots
+        const Snapshot* snap_a = nullptr;
+        const Snapshot* snap_b = nullptr;
+        
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            const auto& snap_opt = snapshots_[i];
+            if (snap_opt.has_value()) {
+                if (snap_opt->id == snapshot_a) snap_a = &(*snap_opt);
+                if (snap_opt->id == snapshot_b) snap_b = &(*snap_opt);
+            }
+        }
+        
+        // If either snapshot not found, return empty diff
+        if (!snap_a || !snap_b) {
+            return immer::vector<typename Snapshot::Delta, HotPathMP>{};
+        }
+        
+        // Compute fresh diff between the two snapshot roots
+        std::vector<typename Snapshot::Delta> deltas;
+        std::vector<size_t> path;
+        compute_tree_diff(snap_a->root, snap_b->root, path, deltas);
+        
+        return immer::vector<typename Snapshot::Delta, HotPathMP>(deltas.begin(), deltas.end());
+    }
+    
     // Accessors
     const Node& focus() const { return focus_.get(); }
     const handle& root() const { return root_; }
@@ -444,22 +589,6 @@ private:
     using BranchMap = immer::map<std::string, Branch>;
     BranchMap branches_;
     std::string current_branch_;
-    
-    // Snapshots - differential with structural sharing (spec lines 316-328)
-    struct Snapshot {
-        uint64_t id;
-        handle root;
-        absl::InlinedVector<size_t, 64> focus_path;  // Indices from root
-
-        // Differential storage
-        struct Delta {
-            enum Op { NodeChanged, ChildInserted, ChildRemoved } op;
-            std::vector<size_t> path;  // Path to change
-            handle old_value;  // For rollback
-            handle new_value;  // For forward
-        };
-        immer::vector<Delta, HotPathMP> deltas_from_previous;
-    };
     
     // Ring buffer for time-travel (spec lines 330-333)
     static constexpr size_t SNAPSHOT_RING_SIZE = 100;

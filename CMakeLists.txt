@@ -636,6 +636,16 @@ if(ZIPPER_BUILD_TESTS)
     # Apply sanitizers to correctness tests (performance is not critical)
     apply_sanitizers_safe(test_structural_sharing_validation)
     
+    # History Operations Test Suite (validates all 6 history enabler features)
+    add_executable(test_history_operations tests/correctness/history/test_history_operations.cpp)
+    target_link_libraries(test_history_operations PRIVATE 
+        immer-zipper
+    )
+    target_compile_features(test_history_operations PRIVATE cxx_std_20)
+    add_test(NAME history_operations COMMAND test_history_operations)
+    set_tests_properties(history_operations PROPERTIES LABELS "correctness;history;calsession")
+    apply_sanitizers_safe(test_history_operations)
+    
     # v2 tests will be added in subsequent sprints
     # Sprint 1: Navigation tests
     # Sprint 2: Overlay tests  
