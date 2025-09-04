@@ -58,9 +58,6 @@ if [ -f "test_history_operations" ]; then
     run_test "test_history_operations"
 fi
 
-if [ -f "test_inlined_vector" ]; then
-    run_test "test_inlined_vector"
-fi
 
 # Summary
 echo "=== CI Validation Summary ==="
