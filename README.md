@@ -268,7 +268,7 @@ All numbers from production benchmarks on Apple M2 Pro:
 ## 🧪 Testing & Quality Assurance
 
 ### Comprehensive Test Suite
-- **8 correctness test suites**: All passing with zero regressions
+- **7 correctness test suites**: All passing with zero regressions
 - **History enabler validation**: CalSession use cases, L1 validator patterns, audit trails
 - **TDD methodology**: Critical bugs caught and fixed via test-first approach
 - **Performance benchmarks**: All operations validated against budgets
@@ -322,7 +322,6 @@ cmake --build build && cd build
 ./test_branching_operations
 ./test_snapshot_ring
 ./test_history_operations
-./test_inlined_vector
 
 # Run performance benchmarks (Release mode only)
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON

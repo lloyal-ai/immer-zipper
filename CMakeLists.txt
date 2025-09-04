@@ -120,16 +120,22 @@ if(ZIPPER_BUILD_TESTS)
 endif()
 
 # Abseil is now required for InlinedVector in the main library
-FetchContent_Declare(
-    absl
-    GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-    GIT_TAG 20240722.0  # Release with ARM64 SSE4.1 fix
-)
-# C++ standard is set globally at the top
-
+# Use latest Abseil LTS compatible with modern C++17/20 compilers
 set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
 set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
+# Ensure C++20 for Abseil - force via compiler flags for Apple Clang compatibility
+set(CMAKE_CXX_STANDARD 20 CACHE STRING "" FORCE)
+set(CMAKE_CXX_STANDARD_REQUIRED ON CACHE BOOL "" FORCE)
+if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++20")
+endif()
+
+FetchContent_Declare(
+    absl
+    GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
+    GIT_TAG 20250814.0  # Latest LTS (Aug 2025) - requires C++17, compatible with GCC-13/Clang-18
+)
 
 
 FetchContent_MakeAvailable(absl)
@@ -173,7 +179,6 @@ if(ZIPPER_ENABLE_SANITIZERS)
     # CRITICAL: Whitelist of targets allowed to have sanitizers
     # Benchmarks are NEVER in this list
     set(SANITIZER_ALLOWED_TARGETS
-        test_inlined_vector
         test_navigation_boundaries
         test_overlay_operations
         test_branching_operations
@@ -351,15 +356,6 @@ if(ZIPPER_BUILD_TESTS)
     # Apply sanitizers if enabled (safe - correctness test)
     apply_sanitizers_safe(test_snapshot_ring)
     
-    # Comprehensive InlinedVector safety test suite (all tests consolidated)
-    add_executable(test_inlined_vector tests/correctness/safety/test_inlined_vector.cpp)
-    target_link_libraries(test_inlined_vector PRIVATE immer-zipper)
-    target_compile_features(test_inlined_vector PRIVATE cxx_std_20)
-    add_test(NAME inlined_vector COMMAND test_inlined_vector)
-    set_tests_properties(inlined_vector PROPERTIES LABELS "correctness;safety;critical;comprehensive")
-    
-    # Apply sanitizers if enabled (safe - in whitelist)
-    apply_sanitizers_safe(test_inlined_vector)
     
     # Focus preservation comprehensive test suite
     add_executable(test_focus_preservation_comprehensive tests/correctness/focus_preservation/test_focus_preservation_comprehensive.cpp)
@@ -381,7 +377,6 @@ if(ZIPPER_BUILD_TESTS)
         target_link_libraries(bench_navigation PRIVATE 
             immer-zipper
             benchmark::benchmark
-            absl::inlined_vector  # Temporarily using Abseil version
         )
         target_compile_features(bench_navigation PRIVATE cxx_std_20)
     

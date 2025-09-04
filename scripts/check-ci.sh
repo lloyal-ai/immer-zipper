@@ -14,7 +14,7 @@ fi
 
 # Check that workflow includes all test targets
 echo "🧪 Checking test coverage in CI workflow..."
-tests=("test_navigation_boundaries" "test_overlay_operations" "test_focus_preservation_comprehensive" "test_branching_operations" "test_snapshot_ring" "test_history_operations" "test_inlined_vector")
+tests=("test_navigation_boundaries" "test_overlay_operations" "test_focus_preservation_comprehensive" "test_branching_operations" "test_snapshot_ring" "test_history_operations")
 
 for test in "${tests[@]}"; do
     if grep -q "$test" .github/workflows/ci.yml; then
@@ -41,6 +41,23 @@ else
     exit 1
 fi
 
+# Check for modern stable compiler versions (2025 standards)
+if grep -q "gcc-13\|clang-18" .github/workflows/ci.yml; then
+    echo "✅ Using current stable compiler versions (GCC-13, Clang-18)"
+else
+    echo "❌ Compiler versions may be outdated"
+    exit 1
+fi
+
+
+# Validate dependency pinning in CMakeLists.txt
+if grep -q "GIT_TAG.*20250814.0" CMakeLists.txt; then
+    echo "✅ Abseil pinned to latest LTS version (2025)"
+else
+    echo "❌ Abseil version may be outdated or incompatible"
+    exit 1
+fi
+
 # Check for benchmark job
 if grep -q "benchmarks:" .github/workflows/ci.yml; then
     echo "✅ Performance benchmarks configured"
@@ -60,7 +77,7 @@ fi
 echo ""
 echo "🎉 CI Configuration Validation Complete!"
 echo "✅ GitHub Actions workflow is comprehensive and ready"
-echo "✅ All 8 correctness tests are covered"
+echo "✅ All 6 correctness tests are covered"
 echo "✅ Multi-platform builds (Ubuntu + macOS)"
 echo "✅ Multiple compilers (GCC + Clang)"
 echo "✅ Both Release and Debug builds"

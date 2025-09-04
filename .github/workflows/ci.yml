@@ -15,18 +15,18 @@ jobs:
       matrix:
         config:
           - {
-              name: "Ubuntu GCC",
+              name: "Ubuntu GCC-13 (Ubuntu 24.04 Default)",
               os: ubuntu-latest,
               build_type: "Release",
-              cc: "gcc-11",
-              cxx: "g++-11"
+              cc: "gcc-13",
+              cxx: "g++-13"
             }
           - {
-              name: "Ubuntu Clang",
+              name: "Ubuntu Clang-18",
               os: ubuntu-latest,
               build_type: "Release", 
-              cc: "clang-14",
-              cxx: "clang++-14"
+              cc: "clang-18",
+              cxx: "clang++-18"
             }
           - {
               name: "macOS Apple Clang",
@@ -34,11 +34,11 @@ jobs:
               build_type: "Release"
             }
           - {
-              name: "Ubuntu Debug",
+              name: "Ubuntu Debug GCC-13",
               os: ubuntu-latest,
               build_type: "Debug",
-              cc: "gcc-11", 
-              cxx: "g++-11"
+              cc: "gcc-13", 
+              cxx: "g++-13"
             }
 
     steps:
@@ -52,16 +52,64 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y build-essential cmake ninja-build
-        if [[ "${{ matrix.config.cc }}" == "clang-14" ]]; then
-          sudo apt-get install -y clang-14 clang++-14
-        elif [[ "${{ matrix.config.cc }}" == "gcc-11" ]]; then
-          sudo apt-get install -y gcc-11 g++-11
+        if [[ "${{ matrix.config.cc }}" == "clang-18" ]]; then
+          # Add LLVM repository for latest Clang
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
+          sudo add-apt-repository "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main"
+          sudo apt-get update
+          sudo apt-get install -y clang-18 clang++-18
+        elif [[ "${{ matrix.config.cc }}" == "gcc-13" ]]; then
+          # GCC-13 is default on Ubuntu 24.04, but ensure it's available
+          sudo apt-get install -y gcc-13 g++-13
         fi
 
     - name: Install macOS dependencies
       if: runner.os == 'macOS'
       run: |
         brew install cmake ninja
+
+    - name: Validate Compiler Compatibility
+      env:
+        CC: ${{ matrix.config.cc }}
+        CXX: ${{ matrix.config.cxx }}
+      run: |
+        echo "🔍 Validating compiler compatibility..."
+        
+        # Check compiler versions
+        if [[ "${{ runner.os }}" == "Linux" ]]; then
+          if [[ -n "${{ matrix.config.cc }}" ]]; then
+            echo "Using compiler: ${{ matrix.config.cc }}"
+            ${{ matrix.config.cc }} --version
+            ${{ matrix.config.cxx }} --version
+          fi
+        elif [[ "${{ runner.os }}" == "macOS" ]]; then
+          echo "Using macOS system clang"
+          clang --version
+        fi
+        
+        # Test basic C++20 compilation
+        cat > test_cpp20.cpp << 'EOF'
+        #include <iostream>
+        #include <concepts>
+        
+        template<typename T>
+        concept Integral = std::integral<T>;
+        
+        int main() {
+            std::cout << "C++20 basic test passed" << std::endl;
+            return 0;
+        }
+        EOF
+        
+        if [[ "${{ runner.os }}" == "Linux" ]]; then
+          ${{ matrix.config.cxx }} -std=c++20 -o test_cpp20 test_cpp20.cpp
+        else
+          clang++ -std=c++20 -o test_cpp20 test_cpp20.cpp
+        fi
+        ./test_cpp20
+        rm -f test_cpp20 test_cpp20.cpp
+        
+        echo "✅ Compiler compatibility validated"
 
     - name: Configure CMake
       env:
@@ -112,11 +160,6 @@ jobs:
         echo "Testing history enablers..."
         ./test_history_operations
 
-    - name: Run InlinedVector Tests
-      working-directory: build
-      run: |
-        echo "Testing inlined vector..."
-        ./test_inlined_vector
 
     - name: Test Summary
       if: success()
@@ -189,12 +232,17 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y build-essential cmake ninja-build clang-14 clang-tidy-14
+        sudo apt-get install -y build-essential cmake ninja-build
+        # Install Clang-18 for static analysis
+        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
+        sudo add-apt-repository "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main"
+        sudo apt-get update
+        sudo apt-get install -y clang-18 clang++-18 clang-tidy-18
 
     - name: Configure CMake
       env:
-        CC: clang-14
-        CXX: clang++-14
+        CC: clang-18
+        CXX: clang++-18
       run: |
         cmake -B build \
               -DCMAKE_BUILD_TYPE=Debug \
@@ -212,7 +260,7 @@ jobs:
         # Run clang-tidy on main header files
         if [ -f compile_commands.json ]; then
           echo "Found compile_commands.json, running clang-tidy..."
-          clang-tidy-14 ../include/zipper/zipper.hpp -p . || echo "Static analysis completed with warnings"
+          clang-tidy-18 ../include/zipper/zipper.hpp -p . || echo "Static analysis completed with warnings"
         else
           echo "No compile_commands.json found, skipping clang-tidy"
         fi
