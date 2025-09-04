@@ -298,9 +298,12 @@ public:
     size_t branch_count() const { return branches_.size(); }
     
     // History enablers - monotonic commit identification
+    // Returns monotonic commit ID for current zipper instance. Incremented on each commit().
+    // Note: Per-zipper-instance unique, unchanged by restore(). Use (branch, commit_id) for global uniqueness.
     uint64_t commit_id() const { return root_epoch_counter_; }
     
-    // History enablers - focus path extraction  
+    // History enablers - focus path extraction
+    // Returns current focus path as indices from root. Useful for external path validation/storage.
     absl::InlinedVector<size_t, 64> focus_path_indices() const {
         absl::InlinedVector<size_t, 64> indices;
         indices.reserve(path_.size());
@@ -349,7 +352,8 @@ public:
         return snapshot_id;
     }
     
-    // Performance-optimized snapshot without differential computation
+    // History enablers - O(d) snapshot without diff computation  
+    // Creates snapshot with empty deltas for cheap auto-snapshots. Use for frequent captures.
     uint64_t snapshot_without_diff() const {
         // Find next slot in ring buffer
         size_t next_head = (snapshot_head_ + 1) % SNAPSHOT_RING_SIZE;
@@ -388,6 +392,8 @@ public:
         return snapshot_id;
     }
     
+    // Restore zipper to snapshot state. Mutates tree and focus, preserves commit_id().
+    // Returns false if snapshot_id not found (may have been evicted from ring buffer).
     bool restore(uint64_t snapshot_id) {
         // Find snapshot in ring buffer
         for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
@@ -455,6 +461,8 @@ public:
     }
     
     // History enablers - snapshot metadata access
+    enum class Order { Asc, Desc };
+    
     struct SnapshotMeta {
         uint64_t snapshot_id;
         uint64_t commit_id;
@@ -480,9 +488,11 @@ public:
         return std::nullopt;
     }
     
-    std::vector<SnapshotMeta> list_snapshots() const {
+    // List all snapshots with metadata. Order::Asc = chronological, Order::Desc = newest first.
+    // Stable ordering contract maintained across ring buffer wrapping.
+    std::vector<SnapshotMeta> list_snapshots(Order order = Order::Asc) const {
         std::vector<SnapshotMeta> result;
-        // Iterate newest to oldest (reverse order)
+        // Iterate through ring buffer (tail to head = chronological order)
         for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
             const auto& snap_opt = snapshots_[i];
             if (snap_opt.has_value()) {
@@ -496,7 +506,26 @@ public:
                 });
             }
         }
+        
+        // Reverse for descending order (newest first)
+        if (order == Order::Desc) {
+            std::reverse(result.begin(), result.end());
+        }
+        
         return result;
+    }
+    
+    // History enablers - peek at snapshot root without mutating current state
+    // Returns handle to root at snapshot time, or nullopt if snapshot not found.
+    // Semantic superpower for L1/CalMap: inspect historical state without restore().
+    std::optional<handle> snapshot_root(uint64_t snapshot_id) const {
+        for (size_t i = snapshot_tail_; i != snapshot_head_; i = (i + 1) % SNAPSHOT_RING_SIZE) {
+            const auto& snap_opt = snapshots_[i];
+            if (snap_opt && snap_opt->id == snapshot_id) {
+                return snap_opt->root;
+            }
+        }
+        return std::nullopt;
     }
     
     // Snapshots - differential with structural sharing (spec lines 316-328)
@@ -517,7 +546,9 @@ public:
         immer::vector<Delta, HotPathMP> deltas_from_previous;
     };
 
-    // History enablers - on-demand diff utilities
+    // History enablers - on-demand diff utilities  
+    // Computes fresh diff between two snapshots. Returns empty vector if either snapshot not found.
+    // Pure function with no side effects. Use for incident analysis and forensics.
     immer::vector<typename Snapshot::Delta, HotPathMP>
     diff_between(uint64_t snapshot_a, uint64_t snapshot_b) const {
         // Find both snapshots

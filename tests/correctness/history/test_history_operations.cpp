@@ -119,8 +119,8 @@ bool test_audit_analytics_pipeline() {
         }
     }
     
-    // Simulate analytics enumeration
-    auto all_metas = zipper.list_snapshots();
+    // Simulate analytics enumeration (chronological order)
+    auto all_metas = zipper.list_snapshots(TestZipper::Order::Asc);
     assert(all_metas.size() == 5);
     std::cout << "✓ Listed " << all_metas.size() << " snapshots for analytics" << std::endl;
     
@@ -191,6 +191,42 @@ bool test_incident_investigation() {
     std::cout << "  Baseline commit_id: " << baseline_commit_id << std::endl;
     std::cout << "  Problem commit_id: " << problem_commit_id << std::endl;
     assert(problem_commit_id > baseline_commit_id);
+    
+    // Test new Order::Desc and snapshot_root() functionality
+    std::cout << "\n--- Testing New API Features ---" << std::endl;
+    
+    // Test Order::Desc (newest first) - L1 validator pattern
+    auto desc_metas = zipper.list_snapshots(TestZipper::Order::Desc);
+    assert(desc_metas.size() > 0);
+    std::cout << "✓ Order::Desc returns " << desc_metas.size() << " snapshots" << std::endl;
+    
+    // Re-get asc for comparison
+    auto asc_metas = zipper.list_snapshots(TestZipper::Order::Asc);
+    
+    // Verify desc order is reverse of asc
+    for (size_t i = 0; i < desc_metas.size(); ++i) {
+        assert(desc_metas[i].commit_id == asc_metas[asc_metas.size() - 1 - i].commit_id);
+    }
+    std::cout << "✓ Order::Desc is reverse chronological (newest first)" << std::endl;
+    
+    // Test snapshot_root() peek method - CalMap pattern
+    auto latest_meta = desc_metas[0]; // Newest snapshot
+    auto peek_root = zipper.snapshot_root(latest_meta.snapshot_id);
+    assert(peek_root.has_value());
+    std::cout << "✓ snapshot_root() peek successful for latest snapshot" << std::endl;
+    
+    // Verify peek doesn't mutate current state
+    auto current_commit_before = zipper.commit_id();
+    auto current_focus_before = zipper.focus().value;
+    (void)zipper.snapshot_root(latest_meta.snapshot_id); // Peek again
+    assert(zipper.commit_id() == current_commit_before);
+    assert(zipper.focus().value == current_focus_before);
+    std::cout << "✓ snapshot_root() peek preserves current zipper state" << std::endl;
+    
+    // Test snapshot_root() with non-existent ID
+    auto fake_peek = zipper.snapshot_root(99999);
+    assert(!fake_peek.has_value());
+    std::cout << "✓ snapshot_root() returns nullopt for non-existent snapshot" << std::endl;
     
     return true;
 }
@@ -397,9 +433,9 @@ bool test_performance_validation() {
     
     std::cout << "✓ Performance comparison (" << ITERATIONS << " iterations):" << std::endl;
     std::cout << "  snapshot_without_diff(): " << without_diff_time.count() << " μs total, " 
-              << (without_diff_time.count() / ITERATIONS) << " μs/op" << std::endl;
+              << (double(without_diff_time.count()) / ITERATIONS) << " μs/op" << std::endl;
     std::cout << "  snapshot(): " << with_diff_time.count() << " μs total, " 
-              << (with_diff_time.count() / ITERATIONS) << " μs/op" << std::endl;
+              << (double(with_diff_time.count()) / ITERATIONS) << " μs/op" << std::endl;
     
     // snapshot_without_diff should be faster (though both are very fast)
     // This is more of a validation that both work than a strict performance requirement
@@ -433,7 +469,7 @@ bool test_performance_validation() {
     auto diff_time = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
     
     std::cout << "  diff_between(): " << diff_time.count() << " μs total, " 
-              << (diff_time.count() / ITERATIONS) << " μs/op" << std::endl;
+              << (double(diff_time.count()) / ITERATIONS) << " μs/op" << std::endl;
     
     return true;
 }
