@@ -1,26 +1,31 @@
+/**
+ * immer-zipper v2.0
+ * 
+ * Breadcrumb - Simple navigation history element for path tracking
+ * Part of Sprint 0 foundation
+ */
+
 #pragma once
 
-#include "concepts.hpp"
 #include <cstddef>
-#include <utility>
-#include <variant>
 
-namespace zipper {
+namespace imz {
 
-// ============================================================================
-// Breadcrumb - Navigation history element
-// ============================================================================
-
-template<ZipperNode Node, class Context = std::monostate>
+/**
+ * Breadcrumb tracks the navigation path from root to focus
+ * Stored in InlinedVector for zero allocation at shallow depths
+ */
+template<typename Handle>
 struct Breadcrumb {
-    using handle = typename NodeModel<Node>::handle;
-
-    handle      parent;   // Parent node reference
-    std::size_t idx;      // Index in parent's children
-    Context     context;  // User-defined navigation context
-
-    Breadcrumb(handle p, std::size_t i, Context c = {})
-        : parent(std::move(p)), idx(i), context(std::move(c)) {}
+    Handle parent;      // Parent node reference
+    size_t index;       // Index in parent's children
+    
+    // Default constructor for container compatibility
+    Breadcrumb() : parent{}, index(0) {}
+    
+    Breadcrumb(Handle p, size_t i) 
+        : parent(std::move(p))
+        , index(i) {}
 };
 
-} // namespace zipper
+} // namespace imz
