@@ -199,29 +199,146 @@ jobs:
     - name: Build Benchmarks
       run: cmake --build build
 
-    - name: Run Navigation Benchmarks
+    - name: Run All Performance Benchmarks
       working-directory: build
       run: |
-        echo "Running navigation benchmarks..."
+        echo "🚀 Running comprehensive performance benchmark suite..."
+        
+        # Navigation benchmarks
         if [ -f ./bench_navigation ]; then
-          timeout 300 ./bench_navigation || echo "Benchmark completed or timed out"
-        else
-          echo "Navigation benchmark not found, skipping"
+          echo "📊 Running navigation benchmarks..."
+          timeout 300 ./bench_navigation --benchmark_format=json --benchmark_out=../benchmark_navigation.json || echo "Navigation benchmark completed or timed out"
+        fi
+        
+        # Production payload navigation benchmarks  
+        if [ -f ./bench_navigation_production_payloads ]; then
+          echo "📊 Running navigation production payloads benchmarks..."
+          timeout 300 ./bench_navigation_production_payloads --benchmark_format=json --benchmark_out=../benchmark_navigation_payloads.json || echo "Navigation payloads benchmark completed or timed out"
+        fi
+        
+        # Update patterns benchmarks
+        if [ -f ./bench_updates_production_patterns ]; then
+          echo "📊 Running update production patterns benchmarks..."  
+          timeout 300 ./bench_updates_production_patterns --benchmark_format=json --benchmark_out=../benchmark_updates.json || echo "Update patterns benchmark completed or timed out"
+        fi
+        
+        # Focus preservation benchmarks
+        if [ -f ./bench_focus_preservation_overhead ]; then
+          echo "📊 Running focus preservation benchmarks..."
+          timeout 300 ./bench_focus_preservation_overhead --benchmark_format=json --benchmark_out=../benchmark_focus.json || echo "Focus preservation benchmark completed or timed out"
+        fi
+        
+        # Branching benchmarks (Sprint 3)
+        if [ -f ./bench_branching ]; then
+          echo "📊 Running branching benchmarks..."
+          timeout 300 ./bench_branching --benchmark_format=json --benchmark_out=../benchmark_branching.json || echo "Branching benchmark completed or timed out"
+        fi
+        
+        # Snapshot benchmarks (Sprint 3)
+        if [ -f ./bench_snapshots ]; then
+          echo "📊 Running snapshot benchmarks..."
+          timeout 300 ./bench_snapshots --benchmark_format=json --benchmark_out=../benchmark_snapshots.json || echo "Snapshot benchmark completed or timed out"
         fi
 
-    - name: Run Focus Preservation Benchmarks
-      working-directory: build  
-      run: |
-        echo "Running focus preservation benchmarks..."
-        if [ -f ./bench_focus_preservation_overhead ]; then
-          timeout 300 ./bench_focus_preservation_overhead || echo "Benchmark completed or timed out"
-        else
-          echo "Focus preservation benchmark not found, skipping"
-        fi
+    - name: Store Navigation Benchmark Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_navigation.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
+
+    - name: Store Navigation Production Payloads Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_navigation_payloads.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
+
+    - name: Store Update Patterns Benchmark Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_updates.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
+
+    - name: Store Focus Preservation Benchmark Results  
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_focus.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
+
+    - name: Store Branching Benchmark Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_branching.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
+
+    - name: Store Snapshots Benchmark Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_snapshots.json
+        alert-threshold: '120%'
+        comment-on-alert: true
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
 
     - name: Performance Summary
       run: |
-        echo "🚀 Performance benchmarks completed!"
+        echo "🚀 Comprehensive performance benchmark suite completed!"
+        echo ""
+        echo "📊 6 Benchmark suites tracked:"
+        echo "   • Navigation (core zipper operations)"
+        echo "   • Navigation Production Payloads (real-world scenarios)"
+        echo "   • Update Patterns (editing performance)" 
+        echo "   • Focus Preservation (memory optimization)"
+        echo "   • Branching (Sprint 3A functionality)"
+        echo "   • Snapshots (Sprint 3B ring buffer)"
+        echo ""
+        echo "🎯 Alert threshold: 120% performance degradation"
+        echo "📈 View performance charts at: https://<username>.github.io/<repo>/dev/bench/"
+        echo "   (Enable GitHub Pages from Settings > Pages > Deploy from branch: gh-pages)"
 
   static-analysis:
     name: Static Analysis
@@ -371,10 +488,30 @@ jobs:
         for test_exe in test_*; do
           if [ -x "$test_exe" ]; then
             echo "Running $test_exe..."
-            ./"$test_exe"
+            # Check if this is a benchmark-based test (contains sprint validation)
+            if [[ "$test_exe" == *"sprint"* ]]; then
+              echo "📊 Running benchmark-based test with JSON output..."
+              ./"$test_exe" --benchmark_format=json --benchmark_out="../benchmark_${test_exe}.json" --benchmark_repetitions=1 || ./"$test_exe"
+            else
+              ./"$test_exe"
+            fi
             echo "✅ $test_exe passed"
           fi
         done
+
+    - name: Store Sprint Benchmark Results
+      if: always()
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        tool: 'googlecpp'
+        output-file-path: benchmark_test_sprint0_complete.json
+        alert-threshold: '120%'
+        comment-on-alert: true  
+        fail-on-alert: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: true
+        benchmark-data-dir-path: 'dev/bench'
+      continue-on-error: true
 
     - name: Verify Sprint Completion
       run: |
@@ -386,3 +523,4 @@ jobs:
         echo "✅ Snapshot Ring Buffer (Sprint 3B)"
         echo "✅ History Enablers (Sprint 3B+)"
         echo "🚀 All Sprint 3 functionality validated!"
+        echo "📊 Sprint benchmark results stored (120% alert threshold)"
