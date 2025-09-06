@@ -2,6 +2,10 @@
 
 Complete documentation for all public APIs in the unified zipper interface.
 
+```cpp
+#include "zipper/zipper.hpp"
+```
+
 ## Table of Contents
 
 - [Core Types](#core-types)
