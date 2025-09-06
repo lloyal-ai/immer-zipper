@@ -47,7 +47,7 @@
 #include <immer/heap/malloc_heap.hpp>
 #include <immer/heap/heap_policy.hpp>
 #include <immer/memory_policy.hpp>
-#include "../../include/zipper/core/inlined_vector.hpp"
+#include <absl/container/inlined_vector.h>  // Now using absl::InlinedVector instead of custom implementation
 #include <unordered_set>
 #include <random>
 #include <atomic>
@@ -478,22 +478,22 @@ BENCHMARK(BM_FlexVectorInsert_Performance)
 // ============================================================================
 
 /**
- * TEST: Zero Allocation Navigation with InlinedVector
- * VERIFIES: InlinedVector provides zero-allocation for navigation paths ≤64
+ * TEST: Zero Allocation Navigation with absl::InlinedVector
+ * VERIFIES: absl::InlinedVector provides zero-allocation for navigation paths ≤64
  * SPRINT 0 REQUIREMENT: Infrastructure validation for future zipper navigation
  * SPEC REFERENCE: v2.md lines 476-501 - Breadcrumb trail optimization
  * EXPECTED: 0 allocations for depth ≤64, allocations for depth >64
- * NOTE: InlinedVector will be used for zipper navigation paths
+ * NOTE: absl::InlinedVector is now used for zipper navigation paths
  */
 static void BM_ZeroAllocationNavigation(benchmark::State& state) {
     int depth = state.range(0);
     
-    // Test the actual InlinedVector that will be used for breadcrumb paths
+    // Test the actual absl::InlinedVector that is used for breadcrumb paths
     g_allocations = 0;
     g_tracking = true;
     
-    // Create InlinedVector and simulate navigation
-    zipper::InlinedVector<int, 64> path;
+    // Create absl::InlinedVector and simulate navigation
+    absl::InlinedVector<int, 64> path;
     
     // Simulate down navigation
     for (int i = 0; i < depth; ++i) {
@@ -510,7 +510,7 @@ static void BM_ZeroAllocationNavigation(benchmark::State& state) {
     
     // Benchmark
     for (auto _ : state) {
-        zipper::InlinedVector<int, 64> p;
+        absl::InlinedVector<int, 64> p;
         for (int i = 0; i < depth; ++i) {
             p.push_back(i);
         }
@@ -520,9 +520,9 @@ static void BM_ZeroAllocationNavigation(benchmark::State& state) {
     state.counters["depth"] = depth;
     state.counters["allocations"] = allocations;
     
-    // InlinedVector's guarantee: zero allocations for depth ≤64
+    // absl::InlinedVector's guarantee: zero allocations for depth ≤64
     if (depth <= 64 && allocations > 0) {
-        state.SkipWithError("InlinedVector allocated memory for depth ≤64");
+        state.SkipWithError("absl::InlinedVector allocated memory for depth ≤64");
     }
 }
 BENCHMARK(BM_ZeroAllocationNavigation)
@@ -875,7 +875,7 @@ void PrintSummary() {
     std::cout << "  - n=1000: < 2.0μs (sprint planning requirement)\n\n";
     
     std::cout << "SECTION 4: Validation Gap Tests (User Feedback)\n";
-    std::cout << "  - Zero allocation navigation (InlinedVector)\n";
+    std::cout << "  - Zero allocation navigation (absl::InlinedVector)\n";
     std::cout << "  - Structural sharing ratio baseline\n";
     std::cout << "  - Determinism gate\n";
     std::cout << "  - Allocation counting baseline\n\n";
