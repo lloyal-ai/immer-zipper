@@ -1,6 +1,7 @@
 # Build directories
 build/
 build_*/
+build-*/
 cmake-build-*/
 out/
 .build/
@@ -18,11 +19,14 @@ minimal_example
 complex_tree_test
 deep_recursion_test
 
-# CMake files
+# CMake and Ninja files
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 Makefile
+build.ninja
+.ninja_deps
+.ninja_log
 CTestTestfile.cmake
 Testing/
 *.cmake

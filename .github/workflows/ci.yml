@@ -66,7 +66,11 @@ jobs:
     - name: Install macOS dependencies
       if: runner.os == 'macOS'
       run: |
-        brew install cmake ninja
+        # CMake 3.31.6 and Ninja 1.13.1 are pre-installed on macOS-15 runners
+        # Verify they're available and working
+        cmake --version
+        ninja --version
+        echo "✅ Using pre-installed CMake and Ninja on macOS"
 
     - name: Validate Compiler Compatibility
       env:
@@ -169,7 +173,7 @@ jobs:
   benchmarks:
     name: Performance Benchmarks
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/calibrate-readiness')
     
     steps:
     - name: Checkout code
@@ -345,10 +349,11 @@ jobs:
         CC: gcc-11
         CXX: g++-11
       run: |
-        # Clean build with tests
+        # Clean build with tests and benchmarks for complete sprint validation
         cmake -B build-integration \
               -DCMAKE_BUILD_TYPE=Release \
               -DZIPPER_BUILD_TESTS=ON \
+              -DZIPPER_BUILD_BENCHMARKS=ON \
               -G Ninja
         
         cmake --build build-integration
