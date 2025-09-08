@@ -1,6 +1,5 @@
 # immer-zipper v2.0
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![C++](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![CMake](https://img.shields.io/badge/CMake-3.16+-blue.svg)](https://cmake.org)
 
@@ -337,10 +336,6 @@ cmake --build build && cd build
 - **🧪 Test-Driven Development**: Critical bugs eliminated via TDD methodology  
 - **📈 Consistent Velocity**: 15 story points/sprint average (4 sprints)
 - **🔬 Production Validation**: All features tested under realistic loads
-
-## 📄 License
-
-Apache 2.0 - See [LICENSE](LICENSE) for details.
 
 ## 🙏 Acknowledgments
 
