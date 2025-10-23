@@ -653,7 +653,10 @@ private:
             return name == other.name && root == other.root;
         }
     };
-    using BranchMap = immer::map<std::string, Branch>;
+    using BranchMap = immer::map<std::string, Branch,
+                                  std::hash<std::string>,
+                                  std::equal_to<std::string>,
+                                  HotPathMP>;
     BranchMap branches_;
     std::string current_branch_;
     
@@ -1092,6 +1095,12 @@ inline bool should_use_bulk(size_t k, size_t f_local) {
 }
 
 // Bulk edit function using immer transients (canonical pattern)
+//
+// PRECONDITION: b.inserts must be sorted in ascending order by index (stable among equals)
+// WHY: Immer's transient builder pattern streams operations then calls persistent().
+//      We stream "copy kids[i] then insert all ins[j] where ins[j].index==i", which
+//      requires inserts to be ascending so we can iterate both arrays simultaneously.
+// REFERENCE: https://public.sinusoid.es/immer/transients.html
 template<typename Children, typename EditBuckets>
 Children apply_bucketized_edits_bulk(const Children& kids, const EditBuckets& b) {
     using value_type = typename Children::value_type;
@@ -1106,14 +1115,14 @@ Children apply_bucketized_edits_bulk(const Children& kids, const EditBuckets& b)
 
     // Map replaces by original index (conflicts already prevented)
     std::vector<uint8_t> has_rep(n, 0);
-    std::vector<value_type> rep; 
+    std::vector<value_type> rep;
     rep.resize(n);
     for (const auto& e : b.replaces) {
         has_rep[e.index] = 1;
         rep[e.index] = e.value;
     }
 
-    // Inserts are already in stable ascending order by index (normalization)
+    // Inserts sorted ascending by bucketize_edits() to satisfy streaming precondition
     const auto& ins = b.inserts;
     size_t ins_i = 0;
 
