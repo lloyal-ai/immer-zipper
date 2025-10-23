@@ -184,6 +184,9 @@ if(ZIPPER_ENABLE_SANITIZERS)
         test_branching_operations
         test_snapshot_ring
         test_focus_preservation_comprehensive
+        test_guard_clamped_telemetry
+        test_structural_sharing_validation
+        test_history_operations
         # NEVER: test_sprint0_complete, test_sprint1_complete, test_sprint3*_complete (contain benchmarks!)
         # NEVER: bench_navigation, bench_* or anything with benchmarks
     )
@@ -371,8 +374,9 @@ if(ZIPPER_BUILD_TESTS)
     add_test(NAME guard_clamped_telemetry COMMAND test_guard_clamped_telemetry)
     set_tests_properties(guard_clamped_telemetry PROPERTIES LABELS "correctness;telemetry;bugfix")
 
-    # Apply sanitizers if enabled (safe - correctness test)
+    # Apply sanitizers if enabled (safe - correctness tests)
     apply_sanitizers_safe(test_focus_preservation_comprehensive)
+    apply_sanitizers_safe(test_guard_clamped_telemetry)
     
     # ========================================================================
     # Performance Benchmarks (only built when benchmarks are enabled)

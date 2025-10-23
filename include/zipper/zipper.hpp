@@ -121,17 +121,24 @@ using PublishMP = SharedMemoryPolicy;
  * - The mutable snapshot ring and telemetry members are NOT thread-safe
  *
  * **To Share Snapshots Across Threads**:
- * If you need to publish zipper state to other threads via immer::atom:
- * 1. Create a PublishMP-backed copy: Zipper<Node, PublishMP>
- * 2. Use immer::atom<Zipper<Node, PublishMP>> for thread-safe publication
- * 3. Never use immer::atom with HotPathMP - see immer docs warning:
- *    "If memory policy used includes thread unsafe reference counting,
- *     no thread safety is assumed, and the atom becomes thread unsafe too!"
+ * The current implementation is NOT thread-safe for publication. If you need to share
+ * zipper state across threads via immer::atom, you have two options:
  *
- * **Reference**: https://sinusoid.es/immer/utilities.html (immer::atom documentation)
+ * Option A (Current Architecture):
+ * - Do NOT use immer::atom<Zipper<Node>> directly - this is UNSAFE
+ * - Instead, extract and publish only the tree root: immer::atom<immer::box<Node, PublishMP>>
+ * - Each thread creates its own Zipper from the published root
+ * - The mutable snapshot ring stays thread-local (not shared)
  *
- * FUTURE: Consider templating Zipper on memory policy for flexible single-threaded
- * vs thread-safe usage without copies.
+ * Option B (Future Enhancement):
+ * - Template Zipper on memory policy: template<typename Node, typename MP = HotPathMP>
+ * - Then use immer::atom<Zipper<Node, PublishMP>> for full zipper sharing
+ * - This requires all containers (handle, children_type, branches) to use MP consistently
+ *
+ * **Why this matters**: immer::atom with unsafe_refcount_policy is NOT thread-safe:
+ * "If memory policy used includes thread unsafe reference counting,
+ *  no thread safety is assumed, and the atom becomes thread unsafe too!"
+ * (Reference: https://sinusoid.es/immer/utilities.html)
  */
 template<typename Node>
 class Zipper {
@@ -974,10 +981,15 @@ auto Zipper<Node>::bucketize_edits(const std::vector<typename TransientOverlay::
         }
     }
     
-    // ONLY sort removes descending to prevent index drift
+    // Sort removes descending to prevent index drift
     std::sort(buckets.removes.begin(), buckets.removes.end(),
               [](const auto& a, const auto& b) { return a.index > b.index; });
-    
+
+    // Sort inserts ascending for bulk path (stable to preserve order among equals)
+    // Bulk transient builder streams inserts "before i" - requires ascending order
+    std::stable_sort(buckets.inserts.begin(), buckets.inserts.end(),
+                     [](const auto& a, const auto& b) { return a.index < b.index; });
+
     return buckets;
 }
 
