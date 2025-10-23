@@ -411,7 +411,7 @@ jobs:
           exit 1
         fi
         
-        if [ -f "docs/API.md" ]; then
+        if [ -f "docs/public/API.md" ]; then
           echo "✅ API documentation exists"
         else
           echo "❌ docs/API.md missing"
@@ -419,7 +419,7 @@ jobs:
         fi
         
         # Validate README links to API documentation
-        if grep -q "docs/API.md" README.md; then
+        if grep -q "docs/public/API.md" README.md; then
           echo "✅ README links to API documentation"
         else
           echo "❌ README doesn't link to API documentation"
@@ -438,7 +438,7 @@ jobs:
           exit 1
         fi
         
-        if grep -q '#include "zipper/zipper.hpp"' docs/API.md; then
+        if grep -q '#include "zipper/zipper.hpp"' docs/public/API.md; then
           echo "✅ API docs include proper header"
         else
           echo "❌ API docs missing proper includes"

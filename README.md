@@ -310,11 +310,7 @@ session.checkout(winner_id);
 
 ## 📚 Documentation
 
-- [API Reference](docs/API.md) - Comprehensive public API documentation
-- [v2.0 Specification](docs/spec/v2.md) - Complete technical specification
-- [Sprint Planning](docs/planning/v2-sprint-planning.md) - Development progress and methodology
-- [Memory Policy Guide](docs/spec/memory-policy-guardrails.md) - HotPath vs Shared policies
-- [Focus Preservation Design](docs/focus-preservation-plan.md) - Algorithm details
+- [API Reference](docs/public/API.md) - Comprehensive public API documentation
 
 ## 🤝 Development Workflow
 

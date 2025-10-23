@@ -184,6 +184,9 @@ if(ZIPPER_ENABLE_SANITIZERS)
         test_branching_operations
         test_snapshot_ring
         test_focus_preservation_comprehensive
+        test_guard_clamped_telemetry
+        test_structural_sharing_validation
+        test_history_operations
         # NEVER: test_sprint0_complete, test_sprint1_complete, test_sprint3*_complete (contain benchmarks!)
         # NEVER: bench_navigation, bench_* or anything with benchmarks
     )
@@ -363,9 +366,17 @@ if(ZIPPER_BUILD_TESTS)
     target_compile_features(test_focus_preservation_comprehensive PRIVATE cxx_std_20)
     add_test(NAME focus_preservation_comprehensive COMMAND test_focus_preservation_comprehensive)
     set_tests_properties(focus_preservation_comprehensive PROPERTIES LABELS "correctness;focus_preservation;comprehensive")
-    
-    # Apply sanitizers if enabled (safe - correctness test)
+
+    # Guard clamped telemetry validation test
+    add_executable(test_guard_clamped_telemetry tests/correctness/focus_preservation/test_guard_clamped_telemetry.cpp)
+    target_link_libraries(test_guard_clamped_telemetry PRIVATE immer-zipper)
+    target_compile_features(test_guard_clamped_telemetry PRIVATE cxx_std_20)
+    add_test(NAME guard_clamped_telemetry COMMAND test_guard_clamped_telemetry)
+    set_tests_properties(guard_clamped_telemetry PROPERTIES LABELS "correctness;telemetry;bugfix")
+
+    # Apply sanitizers if enabled (safe - correctness tests)
     apply_sanitizers_safe(test_focus_preservation_comprehensive)
+    apply_sanitizers_safe(test_guard_clamped_telemetry)
     
     # ========================================================================
     # Performance Benchmarks (only built when benchmarks are enabled)

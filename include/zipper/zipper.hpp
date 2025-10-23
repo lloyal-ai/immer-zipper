@@ -54,19 +54,19 @@ struct CommitTelemetry {
     // Core scaling metrics
     uint32_t depth_d = 0, k_parent_edits = 0, f_local = 0;
     uint32_t parent_children_before = 0, parent_children_after = 0;
-    
+
     // Implementation validation
-    bool edit_normalized = false, used_transient = false;
+    bool edit_normalized = false;
     uint32_t focus_old_idx = 0, focus_new_idx = 0;
     FocusPolicy focus_policy = FocusPolicy::Nearest;
-    bool focus_preserved = true;  // Missing field from plan
-    
-    // Performance monitoring  
+    bool focus_preserved = true;
+
+    // Performance monitoring
     double t_commit_us = 0.0, t_path_rebuild_us = 0.0;
     double t_apply_parent_us = 0.0;  // Parent children vector apply phase timing
     ApplyMode apply_mode = ApplyMode::PerOp;  // Which apply path was used
     bool path_spilled = false, guard_clamped = false;
-    
+
     // Versioning
     uint64_t root_epoch = 0;
 };
@@ -100,8 +100,45 @@ using HotPathMP = HotPathMemoryPolicy;
 using PublishMP = SharedMemoryPolicy;
 
 /**
- * Core Zipper type - Sprint 0 scaffolding
- * Full implementation in subsequent sprints
+ * Core Zipper type - Persistent tree navigation with structural sharing
+ *
+ * CONST-CORRECTNESS MODEL:
+ * -------------------------
+ * This zipper follows "logical const-correctness":
+ * - Tree structure (root, focus, path) = logically immutable, defines equality
+ * - History/telemetry (snapshots, perf metrics) = mutable side effects, doesn't affect equality
+ *
+ * Most navigation and query methods are marked `const` and return new zipper values
+ * (leveraging immer's structural sharing for O(1) copies). The mutable members track
+ * observability side-effects that don't change the zipper's logical state.
+ *
+ * THREAD-SAFETY MODEL:
+ * ---------------------
+ * **Single-Writer Pattern** (current implementation):
+ * - This zipper uses HotPathMP memory policy with unsafe_refcount_policy (no atomic overhead)
+ * - Only ONE thread may own and modify a zipper instance at a time
+ * - Zipper copies are cheap (structural sharing), but NOT safe to share across threads
+ * - The mutable snapshot ring and telemetry members are NOT thread-safe
+ *
+ * **To Share Snapshots Across Threads**:
+ * The current implementation is NOT thread-safe for publication. If you need to share
+ * zipper state across threads via immer::atom, you have two options:
+ *
+ * Option A (Current Architecture):
+ * - Do NOT use immer::atom<Zipper<Node>> directly - this is UNSAFE
+ * - Instead, extract and publish only the tree root: immer::atom<immer::box<Node, PublishMP>>
+ * - Each thread creates its own Zipper from the published root
+ * - The mutable snapshot ring stays thread-local (not shared)
+ *
+ * Option B (Future Enhancement):
+ * - Template Zipper on memory policy: template<typename Node, typename MP = HotPathMP>
+ * - Then use immer::atom<Zipper<Node, PublishMP>> for full zipper sharing
+ * - This requires all containers (handle, children_type, branches) to use MP consistently
+ *
+ * **Why this matters**: immer::atom with unsafe_refcount_policy is NOT thread-safe:
+ * "If memory policy used includes thread unsafe reference counting,
+ *  no thread safety is assumed, and the atom becomes thread unsafe too!"
+ * (Reference: https://sinusoid.es/immer/utilities.html)
  */
 template<typename Node>
 class Zipper {
@@ -113,14 +150,13 @@ public:
     using Path = absl::InlinedVector<Breadcrumb<handle>, 64>;  // Using Abseil InlinedVector
     
     // Constructor
-    explicit Zipper(handle root) 
+    explicit Zipper(handle root)
         : root_(root)
-        , focus_(root) 
+        , focus_(root)
         , current_branch_("main")
         , snapshot_head_(0)
         , snapshot_tail_(0)
-        , next_snapshot_id_(1)
-        , timeline_position_(0) {
+        , next_snapshot_id_(1) {
         // Initialize "main" branch in branches map
         Branch main_branch{
             .name = "main",
@@ -340,14 +376,14 @@ public:
             .focus_path = std::move(focus_path),
             .deltas_from_previous = compute_deltas_from_previous()
         };
-        
+
         // Store in ring buffer
-        const_cast<Zipper*>(this)->snapshots_[snapshot_head_] = std::move(new_snapshot);
-        const_cast<Zipper*>(this)->snapshot_head_ = next_head;
-        const_cast<Zipper*>(this)->snapshot_tail_ = new_tail;
-        
+        snapshots_[snapshot_head_] = std::move(new_snapshot);
+        snapshot_head_ = next_head;
+        snapshot_tail_ = new_tail;
+
         uint64_t snapshot_id = next_snapshot_id_;
-        const_cast<Zipper*>(this)->next_snapshot_id_++;
+        next_snapshot_id_++;
         
         return snapshot_id;
     }
@@ -380,14 +416,14 @@ public:
             .focus_path = std::move(focus_path),
             .deltas_from_previous = {}  // Empty - no diff computation
         };
-        
+
         // Store in ring buffer
-        const_cast<Zipper*>(this)->snapshots_[snapshot_head_] = std::move(new_snapshot);
-        const_cast<Zipper*>(this)->snapshot_head_ = next_head;
-        const_cast<Zipper*>(this)->snapshot_tail_ = new_tail;
-        
+        snapshots_[snapshot_head_] = std::move(new_snapshot);
+        snapshot_head_ = next_head;
+        snapshot_tail_ = new_tail;
+
         uint64_t snapshot_id = next_snapshot_id_;
-        const_cast<Zipper*>(this)->next_snapshot_id_++;
+        next_snapshot_id_++;
         
         return snapshot_id;
     }
@@ -617,22 +653,22 @@ private:
             return name == other.name && root == other.root;
         }
     };
-    using BranchMap = immer::map<std::string, Branch>;
+    using BranchMap = immer::map<std::string, Branch,
+                                  std::hash<std::string>,
+                                  std::equal_to<std::string>,
+                                  HotPathMP>;
     BranchMap branches_;
     std::string current_branch_;
     
     // Ring buffer for time-travel (spec lines 330-333)
     static constexpr size_t SNAPSHOT_RING_SIZE = 100;
-    std::array<std::optional<Snapshot>, SNAPSHOT_RING_SIZE> snapshots_;
-    size_t snapshot_head_;
-    size_t snapshot_tail_;
-    uint64_t next_snapshot_id_;
-    
-    // Timeline position for time-travel
-    size_t timeline_position_;
-    
+    mutable std::array<std::optional<Snapshot>, SNAPSHOT_RING_SIZE> snapshots_;
+    mutable size_t snapshot_head_;
+    mutable size_t snapshot_tail_;
+    mutable uint64_t next_snapshot_id_;
+
     // Focus preservation state
-    CommitTelemetry last_telemetry_;
+    mutable CommitTelemetry last_telemetry_;
     mutable uint64_t root_epoch_counter_ = 0;
     
     // Telemetry tracking for bulk edit optimization
@@ -650,7 +686,7 @@ private:
     // Focus preservation helper methods
     EditBuckets bucketize_edits(const std::vector<typename TransientOverlay::Edit>& edits) const;
     RemapResult compute_remap(size_t i0, const EditBuckets& buckets, FocusPolicy policy) const;
-    size_t resolve_policy_index(const RemapResult& rr, size_t size_prime, size_t i0, FocusPolicy policy) const;
+    std::pair<size_t, bool> resolve_policy_index(const RemapResult& rr, size_t size_prime, size_t i0, FocusPolicy policy) const;
     std::pair<Path, handle> rebuild_path_to_focus(handle new_root, const Path& old_path, 
                                                  std::optional<size_t> override_last = std::nullopt) const;
     children_type apply_bucketized_edits(children_type kids, const EditBuckets& buckets) const;
@@ -805,7 +841,9 @@ Zipper<Node>& Zipper<Node>::commit(const CommitOptions& opts) {
         // Check if focus node's children were all removed - handle focus policy
         if (!overlay_->child_edits.empty() && new_focus.get().children.empty()) {
             // All children removed - apply focus policy (may throw FocusPromoteToParent)
-            [[maybe_unused]] size_t target_idx = resolve_policy_index({}, 0, 0, opts.policy);
+            auto [target_idx, was_clamped] = resolve_policy_index({}, 0, 0, opts.policy);
+            telemetry.guard_clamped = was_clamped;
+            (void)target_idx;  // Unused but required for policy validation
         }
         
         // Check for path spill
@@ -946,10 +984,15 @@ auto Zipper<Node>::bucketize_edits(const std::vector<typename TransientOverlay::
         }
     }
     
-    // ONLY sort removes descending to prevent index drift
+    // Sort removes descending to prevent index drift
     std::sort(buckets.removes.begin(), buckets.removes.end(),
               [](const auto& a, const auto& b) { return a.index > b.index; });
-    
+
+    // Sort inserts ascending for bulk path (stable to preserve order among equals)
+    // Bulk transient builder streams inserts "before i" - requires ascending order
+    std::stable_sort(buckets.inserts.begin(), buckets.inserts.end(),
+                     [](const auto& a, const auto& b) { return a.index < b.index; });
+
     return buckets;
 }
 
@@ -986,27 +1029,28 @@ RemapResult Zipper<Node>::compute_remap(size_t i0, const EditBuckets& buckets, F
 }
 
 // One-pass policy resolution
+// Returns: {index, was_clamped}
 template<typename Node>
-size_t Zipper<Node>::resolve_policy_index(const RemapResult& rr, size_t size_prime,
+std::pair<size_t, bool> Zipper<Node>::resolve_policy_index(const RemapResult& rr, size_t size_prime,
                                           size_t i0, FocusPolicy policy) const {
     // If not removed, use computed index with defensive clamping
     if (rr.new_index) {
         size_t idx = *rr.new_index;
         if (idx >= size_prime) {
             // Defensive clamp - should not happen with correct math
-            const_cast<CommitTelemetry&>(last_telemetry_).guard_clamped = true;
             idx = size_prime > 0 ? size_prime - 1 : 0;
+            return {idx, true};  // Return index and clamping flag
         }
-        return idx;
+        return {idx, false};  // No clamping needed
     }
-    
+
     // Handle removed focus based on policy
     if (policy == FocusPolicy::Nearest) {
-        if (i0 < size_prime) return i0;              // right neighbor exists
-        if (size_prime > 0) return size_prime - 1;   // fallback to left
-        throw FocusPromoteToParent{};                // empty parent → promote
+        if (i0 < size_prime) return {i0, false};              // right neighbor exists
+        if (size_prime > 0) return {size_prime - 1, false};   // fallback to left
+        throw FocusPromoteToParent{};                         // empty parent → promote
     } else {
-        throw FocusPromoteToParent{};                // Parent policy
+        throw FocusPromoteToParent{};                         // Parent policy
     }
 }
 
@@ -1051,6 +1095,12 @@ inline bool should_use_bulk(size_t k, size_t f_local) {
 }
 
 // Bulk edit function using immer transients (canonical pattern)
+//
+// PRECONDITION: b.inserts must be sorted in ascending order by index (stable among equals)
+// WHY: Immer's transient builder pattern streams operations then calls persistent().
+//      We stream "copy kids[i] then insert all ins[j] where ins[j].index==i", which
+//      requires inserts to be ascending so we can iterate both arrays simultaneously.
+// REFERENCE: https://public.sinusoid.es/immer/transients.html
 template<typename Children, typename EditBuckets>
 Children apply_bucketized_edits_bulk(const Children& kids, const EditBuckets& b) {
     using value_type = typename Children::value_type;
@@ -1065,14 +1115,14 @@ Children apply_bucketized_edits_bulk(const Children& kids, const EditBuckets& b)
 
     // Map replaces by original index (conflicts already prevented)
     std::vector<uint8_t> has_rep(n, 0);
-    std::vector<value_type> rep; 
+    std::vector<value_type> rep;
     rep.resize(n);
     for (const auto& e : b.replaces) {
         has_rep[e.index] = 1;
         rep[e.index] = e.value;
     }
 
-    // Inserts are already in stable ascending order by index (normalization)
+    // Inserts sorted ascending by bucketize_edits() to satisfy streaming precondition
     const auto& ins = b.inserts;
     size_t ins_i = 0;
 
@@ -1142,9 +1192,9 @@ auto Zipper<Node>::apply_bucketized_edits(children_type kids, const EditBuckets&
 
     // End phase timer (store in a member for commit() to read)
     const auto t1 = std::chrono::high_resolution_clock::now();
-    const_cast<Zipper<Node>*>(this)->last_apply_time_ = 
+    last_apply_time_ =
         std::chrono::duration<double, std::micro>(t1 - t0).count();
-    const_cast<Zipper<Node>*>(this)->last_apply_mode_ = 
+    last_apply_mode_ =
         bulk ? ApplyMode::BulkTransient : ApplyMode::PerOp;
 
     return out;
