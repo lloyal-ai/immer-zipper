@@ -35,7 +35,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Debug -DZIPPER_BUILD_TESTS=ON
 cmake --build build
 ```
 
-**Requirements**: C++20, CMake 3.16+, [immer](https://github.com/arximboldi/immer), [absl](https://github.com/abseil/abseil-cpp)
+**Requirements**: C++20, CMake 3.16+, [immer](https://github.com/arximboldi/immer), [lloyal::InlinedVector](https://github.com/lloyal-ai/inlined-vector)
 
 ## 🚀 Quick Start
 
@@ -344,5 +344,5 @@ cmake --build build && cd build
 ## 🙏 Acknowledgments
 
 - Built on [immer](https://github.com/arximboldi/immer) by Juan Pedro Bolívar Puente
-- Uses [Abseil](https://github.com/abseil/abseil-cpp) for optimized containers  
+- Uses [lloyal::InlinedVector](https://github.com/lloyal-ai/inlined-vector) for optimized small-buffer containers
 - Developed as part of the Calibrate project for LLM semantic validation

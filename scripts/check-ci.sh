@@ -51,10 +51,10 @@ fi
 
 
 # Validate dependency pinning in CMakeLists.txt
-if grep -q "GIT_TAG.*20250814.0" CMakeLists.txt; then
-    echo "✅ Abseil pinned to latest LTS version (2025)"
+if grep -q "GIT_TAG v5.7" CMakeLists.txt; then
+    echo "✅ lloyal::InlinedVector pinned to stable version"
 else
-    echo "❌ Abseil version may be outdated or incompatible"
+    echo "❌ lloyal::InlinedVector version may be outdated or incompatible"
     exit 1
 fi
 
