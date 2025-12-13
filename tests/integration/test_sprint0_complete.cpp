@@ -47,7 +47,7 @@
 #include <immer/heap/malloc_heap.hpp>
 #include <immer/heap/heap_policy.hpp>
 #include <immer/memory_policy.hpp>
-#include <zipper/core/inlined_vector.hpp>  // Now using lloyal::InlinedVector (custom SBO implementation)
+#include <inlined_vector.hpp>  // lloyal::InlinedVector (fetched via FetchContent from inlined-vector repo)
 #include <unordered_set>
 #include <random>
 #include <atomic>
