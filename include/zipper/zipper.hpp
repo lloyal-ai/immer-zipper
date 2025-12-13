@@ -26,7 +26,7 @@
 #include <unordered_set>
 #include <vector>
 #include <cassert>
-#include <absl/container/inlined_vector.h>
+#include <inlined_vector.hpp>
 #include "core/breadcrumb.hpp"
 
 namespace imz {
@@ -147,7 +147,7 @@ public:
     using node_type = Node;
     using handle = immer::box<Node, HotPathMP>;
     using children_type = immer::flex_vector<handle, HotPathMP>;  // O(log n) insert/erase
-    using Path = absl::InlinedVector<Breadcrumb<handle>, 64>;  // Using Abseil InlinedVector
+    using Path = lloyal::InlinedVector<Breadcrumb<handle>, 64>;  // Using lloyal::InlinedVector
     
     // Constructor
     explicit Zipper(handle root)
@@ -340,8 +340,8 @@ public:
     
     // History enablers - focus path extraction
     // Returns current focus path as indices from root. Useful for external path validation/storage.
-    absl::InlinedVector<size_t, 64> focus_path_indices() const {
-        absl::InlinedVector<size_t, 64> indices;
+    lloyal::InlinedVector<size_t, 64> focus_path_indices() const {
+        lloyal::InlinedVector<size_t, 64> indices;
         indices.reserve(path_.size());
         for (const auto& crumb : path_) {
             indices.push_back(crumb.index);
@@ -361,7 +361,7 @@ public:
         }
         
         // Create focus path from current path
-        absl::InlinedVector<size_t, 64> focus_path;
+        lloyal::InlinedVector<size_t, 64> focus_path;
         focus_path.reserve(path_.size());
         for (const auto& crumb : path_) {
             focus_path.push_back(crumb.index);
@@ -401,7 +401,7 @@ public:
         }
         
         // Create focus path from current path
-        absl::InlinedVector<size_t, 64> focus_path;
+        lloyal::InlinedVector<size_t, 64> focus_path;
         focus_path.reserve(path_.size());
         for (const auto& crumb : path_) {
             focus_path.push_back(crumb.index);
@@ -570,7 +570,7 @@ public:
         uint64_t commit_id;        // Monotonic commit ID at snapshot time
         std::string branch;        // Branch name at snapshot time
         handle root;
-        absl::InlinedVector<size_t, 64> focus_path;  // Indices from root
+        lloyal::InlinedVector<size_t, 64> focus_path;  // Indices from root
 
         // Differential storage
         struct Delta {

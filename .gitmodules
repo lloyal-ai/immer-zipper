@@ -1,0 +1,3 @@
+[submodule "inlined-vector"]
+	path = inlined-vector
+	url = https://github.com/lloyal-ai/inlined-vector.git

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.14)
 project(immer-zipper VERSION 2.0.0 LANGUAGES CXX)
 
-# Set C++ standard globally BEFORE any dependencies (required for Abseil 20250814.0+)
+# Set C++ standard globally (C++20 required for zipper::InlinedVector)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -119,26 +119,13 @@ if(ZIPPER_BUILD_TESTS)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
-# Abseil is now required for InlinedVector in the main library
-# Use latest Abseil LTS compatible with modern C++17/20 compilers
-set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "" FORCE)
-set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(ABSL_BUILD_TEST_HELPERS OFF CACHE BOOL "" FORCE)
-# Ensure C++20 for Abseil - force via compiler flags for Apple Clang compatibility
-set(CMAKE_CXX_STANDARD 20 CACHE STRING "" FORCE)
-set(CMAKE_CXX_STANDARD_REQUIRED ON CACHE BOOL "" FORCE)
-if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++20")
-endif()
-
+# Fetch lloyal::InlinedVector (production SBO implementation)
 FetchContent_Declare(
-    absl
-    GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-    GIT_TAG 20250814.0  # Latest LTS (Aug 2025) - requires C++17, compatible with GCC-13/Clang-18
+    inlined_vector
+    GIT_REPOSITORY https://github.com/lloyal-ai/inlined-vector.git
+    GIT_TAG v5.7.1
 )
-
-
-FetchContent_MakeAvailable(absl)
+FetchContent_MakeAvailable(inlined_vector)
 
 # Optional: Google Benchmark for performance testing
 if(ZIPPER_BUILD_BENCHMARKS)
@@ -241,17 +228,15 @@ target_include_directories(immer-zipper INTERFACE
     $<INSTALL_INTERFACE:include>
 )
 
-# Link ALL dependencies (no longer conditional!)
-target_link_libraries(immer-zipper INTERFACE 
+# Link dependencies
+target_link_libraries(immer-zipper INTERFACE
     immer
-    $<BUILD_INTERFACE:absl::inlined_vector>
+    inlined-vector::inlined-vector
     $<BUILD_INTERFACE:cereal>
 )
 
 # All patterns are always available - no compile definitions needed!
 target_compile_features(immer-zipper INTERFACE cxx_std_20)
-
-# C++ standard is set above before Abseil dependency
 
 # ============================================================================
 # Coverage Configuration
@@ -644,14 +629,14 @@ if(ZIPPER_BUILD_TESTS)
     
     # History Operations Test Suite (validates all 6 history enabler features)
     add_executable(test_history_operations tests/correctness/history/test_history_operations.cpp)
-    target_link_libraries(test_history_operations PRIVATE 
+    target_link_libraries(test_history_operations PRIVATE
         immer-zipper
     )
     target_compile_features(test_history_operations PRIVATE cxx_std_20)
     add_test(NAME history_operations COMMAND test_history_operations)
     set_tests_properties(history_operations PROPERTIES LABELS "correctness;history;calsession")
     apply_sanitizers_safe(test_history_operations)
-    
+
     # v2 tests will be added in subsequent sprints
     # Sprint 1: Navigation tests
     # Sprint 2: Overlay tests  

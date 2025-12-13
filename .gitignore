@@ -6,6 +6,12 @@ cmake-build-*/
 out/
 .build/
 
+# Vendored dependencies (generated, not committed)
+# Use CMake FetchContent locally, install-vendors.sh copies to include/ for CocoaPods/iOS
+vendor/
+include/immer/
+include/inlined_vector.hpp
+
 # Compiled binaries
 *.o
 *.a
