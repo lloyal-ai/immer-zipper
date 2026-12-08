@@ -3,20 +3,17 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
 [![CMake](https://img.shields.io/badge/CMake-3.16+-blue.svg)](https://cmake.org)
 
-Production-ready unified zipper for immutable tree navigation, editing, branching, and snapshots. Built on [immer](https://github.com/arximboldi/immer) persistent data structures.
-
-**Development Status**: 100% Complete - All 6 sprints finished ✅
+Unified zipper for immutable tree navigation, editing, branching, and snapshots. Built on [immer](https://github.com/arximboldi/immer) persistent data structures.
 
 ## ✨ Features
 
-- 🚀 **Blazing Fast** - O(1) navigation (256-269ns), O(d) commit with focus preservation
-- 🔒 **Memory Safe** - Exception-safe RAII patterns, zero allocations for depth ≤64
+- 🚀 **Fast Navigation** - Constant-time navigation between adjacent nodes
+- 🔒 **Memory Safe** - Exception-safe RAII patterns and bounded stack usage
 - ⚡ **Transient Overlays** - Batch edits with deferred commit for performance
-- 🌳 **Built-in Branching** - O(1) branch creation and switching via structural sharing
+- 🌳 **Branching** - Branch creation and switching via structural sharing
 - ⏰ **Differential Snapshots** - Ring buffer with 100-snapshot capacity and time-travel
-- 🎯 **Focus Preservation** - Automatic focus tracking through all edit operations
-- 📊 **Production Validated** - 100% spec compliance, comprehensive test coverage
-- 📜 **History Enablers** - Comprehensive audit trail with ordering control and semantic peek operations
+- 🎯 **Focus Preservation** - Automatic focus tracking through edit operations
+- 📜 **History APIs** - Audit trails, snapshot peeking, and semantic diff operations
 
 ## 📦 Building
 
@@ -25,7 +22,7 @@ Production-ready unified zipper for immutable tree navigation, editing, branchin
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 
-# Build with benchmarks (for performance validation)
+# Build with benchmarks
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON
 cmake --build build
 
@@ -42,7 +39,6 @@ cmake --build build
 #include "zipper/zipper.hpp"
 #include <iostream>
 
-// Define your node type
 struct TestNode {
     int value;
     immer::flex_vector<immer::box<TestNode, imz::HotPathMP>, imz::HotPathMP> children;
@@ -58,14 +54,12 @@ int main() {
     using TestHandle = immer::box<TestNode, imz::HotPathMP>;
     using TestZipper = imz::Zipper<TestNode>;
 
-    // Create root node and zipper
     TestNode root_node(42);
     TestHandle root_handle(root_node);
     TestZipper zipper(root_handle);
 
     std::cout << "Root value: " << zipper.focus().value << std::endl;
 
-    // Add children using transient overlay
     TestHandle child1(TestNode(100));
     TestHandle child2(TestNode(200));
 
@@ -76,13 +70,10 @@ int main() {
 
     std::cout << "Children count: " << zipper.focus().children.size() << std::endl;
 
-    // Navigate to first child
     zipper = zipper.down(0);
     std::cout << "First child value: " << zipper.focus().value << std::endl;
 
-    // Navigate back to root
     zipper = zipper.up();
-
     return 0;
 }
 ```
@@ -91,76 +82,31 @@ int main() {
 
 ### Unified Zipper Design
 
-Unlike traditional zipper libraries with separate modules, immer-zipper v2.0 provides a **unified zipper** that combines all functionality in a single, coherent API:
+immer-zipper v2.0 provides a unified zipper that combines navigation, editing, branching, and snapshots in a single API:
 
 ```cpp
 imz::Zipper<Node> zipper(root);
 
-// ✅ Navigation (Sprint 0-1)
+// Navigation
 zipper = zipper.down(0).up().left().right();
 
-// ✅ Transient editing (Sprint 1-2)
+// Transient editing
 zipper.begin_overlay()
       .insert_child(1, new_node)
       .remove_child(2)
       .with_focus(modified_node)
       .commit();
 
-// ✅ Branching (Sprint 3A)
+// Branching
 auto feature_branch = zipper.branch("feature");
 feature_branch.checkout("main");
 
-// ✅ Snapshots & History (Sprint 3B)
+// Snapshots and history
 uint64_t snapshot_id = zipper.snapshot();
 zipper.restore(snapshot_id);
 auto snapshots = zipper.list_snapshots(imz::Order::Desc);
 auto previous_state = zipper.snapshot_root(snapshot_id);
 ```
-
-## 🎯 Sprint Progress & Features
-
-### ✅ Sprint 0: Foundation (COMPLETE)
-
-- **Memory Policy Validation**: HotPathMP vs SharedMP with 2x overhead measurement
-- **Performance Baseline**: O(log n) complexity validation for immer operations
-- **Zero-allocation Navigation**: InlinedVector with 64-element capacity
-- **Structural Sharing**: 98.2%+ preservation validated
-
-### ✅ Sprint 1: Core Operations (COMPLETE)
-
-- **Navigation API**: `up()`, `down()`, `left()`, `right()` with O(1) performance
-- **Edit Operations**: `insert_child()`, `remove_child()`, `append_child()`
-- **Commit Algorithm**: O(d) ancestor rebuild with focus preservation
-- **Exception Safety**: Full RAII hardening throughout
-
-### ✅ Sprint 2: Focus Preservation (COMPLETE)
-
-- **Focus Preservation Algorithm**: ~0.09μs per level reconstruction
-- **Policy System**: `FocusPolicy::Nearest` and `FocusPolicy::Parent`
-- **Edge Case Handling**: Insert/remove at focus, batch operations
-- **Critical Bug Fix**: TDD approach resolved depth > 0 focus-only commits
-
-### ✅ Sprint 3: Branching & Snapshots (COMPLETE)
-
-- **Branching System**: `branch()`, `checkout()`, metadata tracking
-- **Snapshot Ring**: `snapshot()`, `restore()`, 100-snapshot capacity
-- **Differential Storage**: Tree diffing with structural sharing
-- **History Enablers**: `list_snapshots()` with ordering, `snapshot_root()` peek, `diff_between()` analytics
-- **100% Spec Compliance**: Verified against v2.md and engineering extensions
-
-### ✅ Sprint 4: Memory Management (COMPLETE)
-
-- Branch proliferation limits and memory pressure handling
-- Resource caps and monitoring for production safety
-- Memory leak prevention and allocation tracking
-- Production-ready memory management with configurable limits
-
-### ✅ Sprint 5: Thread Safety (COMPLETE)
-
-- `immer::atom` integration for concurrent access
-- Serialization with structural sharing preservation
-- Thread-safe operations for multi-threaded environments
-- Concurrent branch operations and snapshot management
 
 ## 🌳 Branching & Git-like Workflows
 
@@ -197,17 +143,15 @@ std::cout << "Snapshots: " << zipper.snapshot_count() << std::endl;
 std::cout << "Oldest ID: " << zipper.oldest_snapshot_id() << std::endl;
 std::cout << "Newest ID: " << zipper.newest_snapshot_id() << std::endl;
 
-// Time travel restoration
+// Restore a snapshot
 bool restored = zipper.restore(before_edit);
 assert(restored && "Should restore to valid snapshot");
 ```
 
-## 📜 History Enablers
-
-Comprehensive audit trail APIs:
+## 📜 History APIs
 
 ```cpp
-// Audit & Analytics Pipeline
+// Audit and analytics
 auto snapshots = zipper.list_snapshots(imz::Order::Desc); // Newest first
 for (const auto& snap : snapshots) {
     std::cout << "Commit " << snap.commit_id
@@ -217,7 +161,7 @@ for (const auto& snap : snapshots) {
 
 auto previous_root = zipper.snapshot_root(latest_snapshot_id);
 if (previous_root && validate_decrement(current.value, previous_root->get().value)) {
-    reward_points += 10; // Reward decreasing trend
+    reward_points += 10;
 }
 
 auto diff_deltas = zipper.diff_between(checkpoint_id, current_id);
@@ -225,22 +169,21 @@ for (const auto& delta : diff_deltas) {
     analyze_semantic_change(delta);
 }
 
-// Incident Investigation - commit ID to snapshot mapping
+// Map a commit ID to a snapshot
 if (auto snap_meta = zipper.get_snapshot_meta(commit_id)) {
     uint64_t problem_snapshot = snap_meta->snapshot_id;
     auto baseline = zipper.snapshot_root(baseline_snapshot_id);
     auto problem = zipper.snapshot_root(problem_snapshot);
 
-    // Compare states without affecting current zipper
     diagnose_regression(baseline->get(), problem->get());
 }
 ```
 
-## 📊 Performance Characteristics
+## 📊 Benchmarks
 
 All numbers from production benchmarks on Apple M2 Pro:
 
-### Navigation Performance
+### Navigation
 
 - **down/up/left/right**: 256-269 ns (3.7-3.9M ops/sec)
 - **Zero allocations**: Guaranteed for depth ≤64
@@ -259,7 +202,7 @@ All numbers from production benchmarks on Apple M2 Pro:
 - **Commit with rebuild**: 312-604 ns depending on tree size
 - **Structural sharing**: 98.36%+ preservation after edits
 
-### History Operations Performance
+### History Operations
 
 - **Snapshot creation**: 0.3-0.5 μs per snapshot (with/without diff)
 - **State peek**: `snapshot_root()` zero-copy access via structural sharing
@@ -272,24 +215,19 @@ All numbers from production benchmarks on Apple M2 Pro:
 - **Structural sharing**: 95%+ node reuse across branches
 - **Ring buffer**: Bounded memory with automatic eviction
 
-## 🧪 Testing & Quality Assurance
+## 🧪 Testing
 
-### Comprehensive Test Suite
+```bash
+cmake --build build && cd build
+./test_navigation_boundaries
+./test_overlay_operations
+./test_focus_preservation_comprehensive
+./test_branching_operations
+./test_snapshot_ring
+./test_history_operations
+```
 
-- **7 correctness test suites**: All passing with zero regressions
-- **History enabler validation**: Peak / restore / audit trails
-- **TDD methodology**: Critical bugs caught and fixed via test-first approach
-- **Performance benchmarks**: All operations validated against budgets
-- **100% specification compliance**: Verified through comprehensive audit
-
-### Quality Metrics
-
-- **Zero fake implementations**: All functionality production-tested
-- **Zero memory leaks**: Validated with allocation tracking
-- **Exception safety**: Strong/basic guarantees matching std::vector
-- **Performance validation**: 100% of claims backed by benchmark data
-
-## 🎯 Integration Examples
+## 🎯 Integration Example
 
 ```cpp
 // Micro-beam speculation
@@ -305,19 +243,19 @@ for (const auto& token : candidates) {
     scores[token.id] = l1_score + l2_score;
 }
 
-// Commit winner, discard other branches
+// Commit the winner and discard other branches
 auto winner_id = select_best_candidate(scores);
 session.checkout(winner_id);
 ```
 
 ## 📚 Documentation
 
-- [API Reference](docs/public/API.md) - Comprehensive public API documentation
+- [API Reference](docs/public/API.md) - Public API documentation
 
 ## 🤝 Development Workflow
 
 ```bash
-# Run all correctness tests
+# Run correctness tests
 cmake --build build && cd build
 ./test_navigation_boundaries
 ./test_overlay_operations
@@ -326,23 +264,14 @@ cmake --build build && cd build
 ./test_snapshot_ring
 ./test_history_operations
 
-# Run performance benchmarks (Release mode only)
+# Run benchmarks in Release mode
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DZIPPER_BUILD_BENCHMARKS=ON
 cmake --build build && cd build
 ./bench_focus_preservation_overhead
 ./bench_navigation
 ```
 
-## 🏆 Achievements
-
-- **🎯 100% Specification Compliance**: All sprints completed with verified compliance
-- **⚡ Zero Performance Regressions**: Comprehensive benchmark validation across all features
-- **🧪 Test-Driven Development**: Critical bugs eliminated via TDD methodology
-- **🔬 Production Validation**: All features tested under realistic loads
-- **🔒 Thread Safety**: Full concurrent access support with immer::atom
-
 ## 🙏 Acknowledgments
 
 - Built on [immer](https://github.com/arximboldi/immer) by Juan Pedro Bolívar Puente
 - Uses [lloyal::InlinedVector](https://github.com/lloyal-ai/inlined-vector) for optimized small-buffer containers
-- Developed as part of the Calibrate project for LLM semantic validation
